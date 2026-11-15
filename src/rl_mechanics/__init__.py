@@ -1,0 +1,1 @@
+"""Rocket League mechanics detection."""
