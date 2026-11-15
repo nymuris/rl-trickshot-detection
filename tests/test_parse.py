@@ -14,7 +14,8 @@ SALT = "test-salt"
 STEAM = {"Steam": "76561198000000001"}
 PSN = {"PlayStation": {"name": "someone", "online_id": "5479606092649864511"}}
 
-GLOBAL_HEADERS = ["Ball - position x", "Ball - position z"]
+GLOBAL_HEADERS = ["current time", "Ball - position x", "Ball - position z"]
+CLOCK_START = 5.62  # replay clocks do not start at 0
 PLAYER_HEADERS = ["position z", "boost level (raw replay units)"]
 
 
@@ -31,13 +32,18 @@ def player(remote_id, hitbox="Octane"):
 
 @pytest.fixture
 def fake_replay(monkeypatch):
-    """Two players, three frames, plus two events."""
+    """Two players, three frames on the replay clock, plus three events."""
     meta = fake_meta([player(STEAM)], [player(PSN, "Dominus")])
     arr = np.array(
         [
-            [0.0, 93.0, 17.0, 85.0, 17.0, 33.0],
-            [1.0, 94.0, 18.0, 80.0, 17.0, 34.0],
-            [2.0, 95.0, 2044.0, 75.0, 17.0, 35.0],
+            [CLOCK_START + i / FPS, *row]
+            for i, row in enumerate(
+                [
+                    [0.0, 93.0, 17.0, 85.0, 17.0, 33.0],
+                    [1.0, 94.0, 18.0, 80.0, 17.0, 34.0],
+                    [2.0, 95.0, 2044.0, 75.0, 17.0, 35.0],
+                ]
+            )
         ]
     )
     events = {
@@ -53,6 +59,15 @@ def fake_replay(monkeypatch):
                 }
             },
             {"meta": {"stream": "ball_half", "scope": "team", "timing": {"start_time": 5.6}}},
+            {
+                "meta": {
+                    "stream": "boost_respawn",
+                    "scope": "player",
+                    "timing": {"frame": 0, "time": 6.83, "type": "moment"},
+                    "primary_player": STEAM,
+                    "team_is_team_0": True,
+                }
+            },
         ]
     }
     monkeypatch.setattr(
@@ -130,9 +145,17 @@ def test_frames_have_time_and_prefixed_player_columns(fake_replay, tmp_path):
         "p1_position_z",
         "p1_boost_level_raw_replay_units",
     ]
-    assert frames["time"].tolist() == pytest.approx([0, 1 / FPS, 2 / FPS])
+    assert frames["time"].tolist() == pytest.approx([CLOCK_START + i / FPS for i in range(3)])
+    assert frames["time"].dtype == np.float64
     assert frames["p0_position_z"].iloc[2] == 2044.0
     assert all(dtype == np.float32 for dtype in frames.dtypes.drop("time"))
+
+
+def test_missing_clock_column_raises(fake_replay, tmp_path):
+    meta, _ = fake_replay
+    meta["column_headers"]["global_headers"] = ["Ball - position x", "Ball - position z"]
+    with pytest.raises(ValueError, match="current_time"):
+        parse.parse_frames(tmp_path / "x.replay", SALT)
 
 
 def test_players_are_hashed_in_team_order(fake_replay, tmp_path):
@@ -163,6 +186,14 @@ def test_events_become_segments(fake_replay, tmp_path):
     assert pd.isna(half["end_time"])
 
 
+def test_moment_events_get_start_equal_to_end(fake_replay, tmp_path):
+    moment = parse.parse_events(tmp_path / "x.replay", SALT).iloc[2]
+    assert moment["stream"] == "boost_respawn"
+    assert moment["start_time"] == moment["end_time"] == pytest.approx(6.83)
+    assert moment["player"] == player_hash(STEAM, SALT)
+    assert moment["team"] == 0
+
+
 def test_parse_replay_writes_three_parquet_files(fake_replay, monkeypatch, tmp_path):
     monkeypatch.setattr(parse, "_salt", lambda: SALT)
     out = parse.parse_replay(tmp_path / "abc.replay", out_dir=tmp_path / "interim")
@@ -172,4 +203,4 @@ def test_parse_replay_writes_three_parquet_files(fake_replay, monkeypatch, tmp_p
         "events": "abc.events.parquet",
     }
     assert len(pd.read_parquet(out["frames"])) == 3
-    assert len(pd.read_parquet(out["events"])) == 2
+    assert len(pd.read_parquet(out["events"])) == 3

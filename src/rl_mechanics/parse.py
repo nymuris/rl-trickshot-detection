@@ -16,7 +16,8 @@ import subtr_actor
 from dotenv import load_dotenv
 
 FPS = 30.0
-GLOBAL_FEATURES = ["BallRigidBody"]
+GLOBAL_FEATURES = ["CurrentTime", "BallRigidBody"]
+TIME_COLUMN = "current_time"
 PLAYER_FEATURES = ["PlayerRigidBody", "PlayerBoost", "PlayerAnyJump"]
 INTERIM_DIR = Path("data/interim")
 
@@ -45,13 +46,16 @@ def _col(name: str) -> str:
 
 
 def parse_frames(path: Path, salt: str) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Return (frames, players). Frames has one row per 1/30 s; player columns
+    """Return (frames, players). Frames has one row per 1/30 s; `time` is the
+    replay clock in seconds, the same clock as the event times. Player columns
     are prefixed p0_..pN_ in the parser's order (team 0 then team 1)."""
     meta, arr = subtr_actor.get_ndarray_with_info_from_replay_filepath(
         str(path), GLOBAL_FEATURES, PLAYER_FEATURES, FPS
     )
-    arr = np.asarray(arr, dtype=np.float32)
+    arr = np.asarray(arr, dtype=np.float64)
     g = [_col(h) for h in meta["column_headers"]["global_headers"]]
+    if TIME_COLUMN not in g:
+        raise ValueError(f"{path.name}: parser returned no {TIME_COLUMN!r} column")
     ph = [_col(h) for h in meta["column_headers"]["player_headers"]]
     rm = meta["replay_meta"]
     roster = [(0, p) for p in rm["team_zero"]] + [(1, p) for p in rm["team_one"]]
@@ -61,7 +65,9 @@ def parse_frames(path: Path, salt: str) -> tuple[pd.DataFrame, pd.DataFrame]:
 
     cols = g + [f"p{i}_{h}" for i in range(n_players) for h in ph]
     frames = pd.DataFrame(arr, columns=cols)
-    frames.insert(0, "time", np.arange(len(frames), dtype=np.float32) / FPS)
+    time = frames.pop(TIME_COLUMN)  # float64: keeps sub-ms precision late in a match
+    frames = frames.astype(np.float32)
+    frames.insert(0, "time", time)
 
     players = pd.DataFrame(
         {
@@ -75,17 +81,24 @@ def parse_frames(path: Path, salt: str) -> tuple[pd.DataFrame, pd.DataFrame]:
 
 
 def parse_events(path: Path, salt: str) -> pd.DataFrame:
-    """Built-in detector events as segments: stream, start/end time, player, confidence."""
+    """Built-in detector events as segments: stream, start/end time, player, confidence.
+
+    Times are on the replay clock, like the frame table's `time`. Events come as
+    spans (start_time/end_time) or moments (a single `time`); a moment becomes a
+    segment with start_time == end_time.
+    """
     rows = []
     for e in subtr_actor.get_stats_events(str(path))["events"]:
         m = e["meta"]
         t = m.get("timing", {})
+        start = t.get("start_time", t.get("time"))
+        end = t.get("end_time", t.get("time"))
         rows.append(
             {
                 "stream": m["stream"],
                 "scope": m.get("scope"),
-                "start_time": t.get("start_time"),
-                "end_time": t.get("end_time"),
+                "start_time": start,
+                "end_time": end,
                 "player": player_hash(m.get("primary_player"), salt)
                 if m.get("primary_player")
                 else None,
