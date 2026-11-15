@@ -19,6 +19,13 @@ repos:
         args: [--maxkb=500]
   - repo: local
     hooks:
+      # runs the project's own mypy, so it sees the same stubs and config as CI
+      - id: mypy
+        name: mypy
+        entry: uv run mypy
+        language: system
+        types: [python]
+        pass_filenames: false
       - id: no-replay-files
         name: no raw replay or data files
         entry: replay and data files must not be committed (see publishing rules)
