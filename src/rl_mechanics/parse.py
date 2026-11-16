@@ -74,7 +74,6 @@ def parse_frames(path: Path, salt: str) -> tuple[pd.DataFrame, pd.DataFrame]:
             "slot": range(len(roster)),
             "team": [t for t, _ in roster],
             "player": [player_hash(p.get("remote_id"), salt) for _, p in roster],
-            "hitbox": [p.get("car_hitbox_family") for _, p in roster],
         }
     )
     return frames, players
@@ -96,13 +95,13 @@ def parse_events(path: Path, salt: str) -> pd.DataFrame:
         rows.append(
             {
                 "stream": m["stream"],
-                "scope": m.get("scope"),
                 "start_time": start,
+                # raw replay frame; ballchasing's viewer timeline is frame / 30
+                "start_frame": t.get("start_frame", t.get("frame")),
                 "end_time": end,
                 "player": player_hash(m.get("primary_player"), salt)
                 if m.get("primary_player")
                 else None,
-                "team": 0 if m.get("team_is_team_0") else 1 if "team_is_team_0" in m else None,
                 "confidence": m.get("confidence"),
             }
         )
@@ -124,10 +123,3 @@ def parse_replay(path: Path, out_dir: Path = INTERIM_DIR) -> dict[str, Path]:
     players.to_parquet(out["players"], index=False)
     events.to_parquet(out["events"], index=False)
     return out
-
-
-if __name__ == "__main__":
-    import sys
-
-    for arg in sys.argv[1:]:
-        print(parse_replay(Path(arg)))

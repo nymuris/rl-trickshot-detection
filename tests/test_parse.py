@@ -26,14 +26,14 @@ def fake_meta(team_zero, team_one):
     }
 
 
-def player(remote_id, hitbox="Octane"):
-    return {"name": "visible-name", "remote_id": remote_id, "car_hitbox_family": hitbox}
+def player(remote_id):
+    return {"name": "visible-name", "remote_id": remote_id}
 
 
 @pytest.fixture
 def fake_replay(monkeypatch):
     """Two players, three frames on the replay clock, plus three events."""
-    meta = fake_meta([player(STEAM)], [player(PSN, "Dominus")])
+    meta = fake_meta([player(STEAM)], [player(PSN)])
     arr = np.array(
         [
             [CLOCK_START + i / FPS, *row]
@@ -162,7 +162,6 @@ def test_players_are_hashed_in_team_order(fake_replay, tmp_path):
     _, players = parse.parse_frames(tmp_path / "x.replay", SALT)
     assert players["team"].tolist() == [0, 1]
     assert players["player"].tolist() == [player_hash(STEAM, SALT), player_hash(PSN, SALT)]
-    assert players["hitbox"].tolist() == ["Octane", "Dominus"]
     assert "visible-name" not in players.to_string()
 
 
@@ -179,10 +178,8 @@ def test_events_become_segments(fake_replay, tmp_path):
     assert flick["stream"] == "flick"
     assert (flick["start_time"], flick["end_time"]) == (10.0, 10.5)
     assert flick["player"] == player_hash(PSN, SALT)
-    assert flick["team"] == 1
     assert flick["confidence"] == pytest.approx(0.57)
     assert pd.isna(half["player"])
-    assert pd.isna(half["team"])
     assert pd.isna(half["end_time"])
 
 
@@ -191,7 +188,7 @@ def test_moment_events_get_start_equal_to_end(fake_replay, tmp_path):
     assert moment["stream"] == "boost_respawn"
     assert moment["start_time"] == moment["end_time"] == pytest.approx(6.83)
     assert moment["player"] == player_hash(STEAM, SALT)
-    assert moment["team"] == 0
+    assert moment["start_frame"] == 0
 
 
 def test_parse_replay_writes_three_parquet_files(fake_replay, monkeypatch, tmp_path):

@@ -10,7 +10,11 @@ dependencies = [
     "pyarrow>=17",
     "numpy>=2.0",
     "subtr-actor-py>=1.5.1",
+    "matplotlib>=3.9",
 ]
+
+[project.scripts]
+rlm = "rl_mechanics.cli:main"
 
 [dependency-groups]
 dev = [

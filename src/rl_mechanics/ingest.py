@@ -44,9 +44,6 @@ class Ballchasing:
             time.sleep(float(r.headers.get("Retry-After", 2 ** (attempt + 1))))
         raise RuntimeError(f"rate limited after {self.max_retries} retries: {url}")
 
-    def ping(self) -> dict:
-        return self._get("/", "list", 0.5).json()
-
     def list_replays(self, limit: int = 50, **filters) -> Iterator[dict]:
         """Yield replay summaries. Filters map to API params, e.g.
         playlist="ranked-doubles", min_rank="grand-champion",
@@ -64,9 +61,6 @@ class Ballchasing:
                 if seen >= limit:
                     return
             url = data.get("next")
-
-    def replay(self, replay_id: str) -> dict:
-        return self._get(f"/replays/{replay_id}", "list", 0.5).json()
 
     def download(self, replay_id: str, out_dir: Path = RAW_DIR) -> Path:
         out_dir.mkdir(parents=True, exist_ok=True)
