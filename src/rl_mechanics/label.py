@@ -17,11 +17,14 @@ CEILING_Z = 1990  # uu: car centre this high = on the ceiling (ceiling is 2044)
 UPSIDE_DOWN = 2.5  # rad: |roll| above this = wheels up (roll is pi on the ceiling)
 TOUCH_WITHIN = 2.0  # s after leaving the ceiling
 FPS = 30  # raw replay frames per second (estimate for start_frame)
-COLUMNS = ["stream", "player", "start_time", "end_time", "start_frame"]
+COLUMNS = ["id", "stream", "player", "start_time", "end_time", "start_frame"]
 
 
 def ceiling_rule(frames: pd.DataFrame, players: pd.DataFrame, events: pd.DataFrame) -> pd.DataFrame:
-    """Ceiling shots by our rule: start = leaving the ceiling, end = the touch."""
+    """Ceiling shots by our rule: start = leaving the ceiling, end = the touch.
+
+    `id` is ceiling_rule:<frame>:<slot>, like the parser's stream:frame:n event ids.
+    """
     touches = events[events["stream"] == "touch"]
     rows = []
     for player, slot in zip(players["player"], players["slot"], strict=True):
@@ -34,7 +37,8 @@ def ceiling_rule(frames: pd.DataFrame, players: pd.DataFrame, events: pd.DataFra
             if len(hit):
                 h = hit.iloc[0]
                 frame = h["start_frame"] - (h["start_time"] - t) * FPS
-                rows.append(["ceiling_rule", player, t, h["start_time"], frame])
+                rule_id = f"ceiling_rule:{round(frame)}:{slot}"
+                rows.append([rule_id, "ceiling_rule", player, t, h["start_time"], frame])
     out = pd.DataFrame(rows, columns=COLUMNS)
     # bouncing on the ceiling gives several exits before one touch: keep the last
     return out.drop_duplicates(["player", "end_time"], keep="last").reset_index(drop=True)
@@ -47,7 +51,7 @@ def unmatched(found: pd.DataFrame, reference: pd.DataFrame, slack: float = 2.0) 
         same = reference[reference["player"] == r["player"]]
         near = same["start_time"].between(r["start_time"] - slack, r["end_time"] + slack)
         keep.append(not near.any())
-    return found[keep].copy()
+    return found.loc[keep].copy()  # .loc keeps the columns when nothing was found
 
 
 def missed_ceiling_shots(interim: Path = INTERIM_DIR) -> pd.DataFrame:
@@ -59,6 +63,6 @@ def missed_ceiling_shots(interim: Path = INTERIM_DIR) -> pd.DataFrame:
         rule = ceiling_rule(frames, players, events)
         miss = unmatched(rule, events[events["stream"] == "ceiling_shot"])
         miss.insert(0, "replay_id", replay_id)
-        miss.insert(0, "event_id", replay_id + ":rule" + miss.index.astype(str))
+        miss.insert(0, "event_id", replay_id + ":" + miss["id"])
         parts.append(miss)
     return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=COLUMNS)

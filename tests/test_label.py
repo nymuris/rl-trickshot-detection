@@ -35,6 +35,7 @@ def test_upside_down_on_ceiling_then_touch_is_a_ceiling_shot():
     assert len(hits) == 1
     assert hits.loc[0, "start_time"] == 1.0  # first frame off the ceiling
     assert hits.loc[0, "end_time"] == 1.5
+    assert hits.loc[0, "id"] == "ceiling_rule:30:0"  # frame 30, slot 0
 
 
 def test_roof_against_ceiling_does_not_count():
@@ -68,3 +69,4 @@ def test_unmatched_keeps_only_events_without_a_nearby_reference():
     )
     reference = pd.DataFrame({"player": ["aaa"], "start_time": [12.5]})
     assert unmatched(found, reference)["start_time"].tolist() == [50.0, 10.0]
+    assert list(unmatched(found.iloc[:0], reference).columns) == list(found.columns)

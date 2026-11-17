@@ -57,14 +57,18 @@ def load_replay(replay_id: str, interim: Path = INTERIM_DIR):
 
 
 def all_events(stream: str, interim: Path = INTERIM_DIR) -> pd.DataFrame:
-    """Every event of one stream across all parsed replays, with a stable event_id."""
+    """Every event of one stream across all parsed replays.
+
+    event_id is the replay id plus the parser's own event id (stream:frame:n), so
+    it does not depend on the order of the events table.
+    """
     parts = []
     for path in sorted(interim.glob("*.events.parquet")):
         replay_id = path.name.removesuffix(".events.parquet")
-        ev = pd.read_parquet(path).reset_index(names="row")
+        ev = pd.read_parquet(path)
         ev = ev[ev["stream"] == stream]
         ev.insert(0, "replay_id", replay_id)
-        ev.insert(0, "event_id", replay_id + ":" + ev["row"].astype(str))
+        ev.insert(0, "event_id", replay_id + ":" + ev["id"])
         parts.append(ev)
     return (
         pd.concat(parts, ignore_index=True)

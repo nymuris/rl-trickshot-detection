@@ -22,8 +22,8 @@ def write_replay(interim, replay_id, events):
     pd.DataFrame({"slot": [0, 1], "team": [0, 1], "player": ["aaa", "bbb"]}).to_parquet(
         interim / f"{replay_id}.players.parquet"
     )
-    events = [(*e, e[1] * 30) for e in events]  # start_frame
-    cols = ["stream", "start_time", "end_time", "player", "start_frame"]
+    events = [(*e, e[1] * 30, f"{e[0]}:{e[1] * 30:.0f}:0") for e in events]  # start_frame, id
+    cols = ["stream", "start_time", "end_time", "player", "start_frame", "id"]
     pd.DataFrame(events, columns=cols).to_parquet(interim / f"{replay_id}.events.parquet")
 
 
@@ -40,14 +40,17 @@ def interim(tmp_path):
 
 
 def test_all_events_has_stable_ids(interim):
-    assert review.all_events("flick", interim)["event_id"].tolist() == ["r1:1", "r1:2", "r2:0"]
+    ids = review.all_events("flick", interim)["event_id"].tolist()
+    assert ids == ["r1:flick:240:0", "r1:flick:450:0", "r2:flick:300:0"]
     assert review.all_events("nope", interim).empty
 
 
 @pytest.mark.parametrize("player", ["aaa", None])
 def test_plot_event_with_and_without_player(interim, player):
     frames, players, events = review.load_replay("r1", interim)
-    event = pd.Series({"event_id": "r1:1", "start_time": 8.0, "end_time": 9.0, "player": player})
+    event = pd.Series(
+        {"event_id": "r1:flick:240:0", "start_time": 8.0, "end_time": 9.0, "player": player}
+    )
     fig = review.plot_event(frames, players, events, event)
     assert len(fig.axes) == 2
     review.plt.close(fig)
@@ -67,12 +70,10 @@ def test_resampling_keeps_verdicts_and_adds_only_new_events(interim, tmp_path):
     assert len(after) == 3  # only one flick was left
     assert after.loc[0, "verdict"] == "y"
     rows = after.set_index("event_id")
-    assert (rows.loc["r1:1", "car"], rows.loc["r1:1", "watch_from"]) == (
-        "blue",
-        "0:05",
-    )  # 8 s - 3 s
-    assert rows.loc["r1:2", "car"] == "orange"
-    assert rows["car"].isna()["r2:0"]  # event without a player
+    first = rows.loc["r1:flick:240:0"]
+    assert (first["car"], first["watch_from"]) == ("blue", "0:05")  # 8 s - 3 s
+    assert rows.loc["r1:flick:450:0", "car"] == "orange"
+    assert rows["car"].isna()["r2:flick:300:0"]  # event without a player
 
 
 def test_score(tmp_path):
