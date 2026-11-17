@@ -7,8 +7,10 @@ salted hash (PLAYER_ID_SALT in .env).
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -20,6 +22,8 @@ GLOBAL_FEATURES = ["CurrentTime", "BallRigidBody"]
 TIME_COLUMN = "current_time"
 PLAYER_FEATURES = ["PlayerRigidBody", "PlayerBoost", "PlayerAnyJump"]
 INTERIM_DIR = Path("data/interim")
+# every platform a replay remote_id can be keyed by
+PLATFORMS = {"Steam", "Epic", "PlayStation", "PsyNet", "Xbox", "Switch", "QQ", "SplitScreen"}
 
 
 def _salt() -> str:
@@ -79,12 +83,26 @@ def parse_frames(path: Path, salt: str) -> tuple[pd.DataFrame, pd.DataFrame]:
     return frames, players
 
 
+def _hash_players(value: Any, salt: str) -> Any:
+    """Copy of an event payload with every remote_id like {"Steam": "7656..."} hashed."""
+    if isinstance(value, dict):
+        if len(value) == 1 and next(iter(value)) in PLATFORMS:
+            return player_hash(value, salt)
+        return {k: _hash_players(v, salt) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_hash_players(v, salt) for v in value]
+    return value
+
+
 def parse_events(path: Path, salt: str) -> pd.DataFrame:
-    """Built-in detector events as segments: stream, start/end time, player, confidence.
+    """Built-in detector events as segments: id, stream, start/end time, player,
+    confidence, payload.
 
     Times are on the replay clock, like the frame table's `time`. Events come as
     spans (start_time/end_time) or moments (a single `time`); a moment becomes a
-    segment with start_time == end_time.
+    segment with start_time == end_time. `id` is subtr-actor's own event id
+    (stream:frame:n), unique within a replay. `payload` is the detector's
+    measurements for the event as JSON, e.g. a dodge reset's `time_to_use`.
     """
     rows = []
     for e in subtr_actor.get_stats_events(str(path))["events"]:
@@ -92,8 +110,10 @@ def parse_events(path: Path, salt: str) -> pd.DataFrame:
         t = m.get("timing", {})
         start = t.get("start_time", t.get("time"))
         end = t.get("end_time", t.get("time"))
+        payload = e.get("payload", {}).get("payload")
         rows.append(
             {
+                "id": m.get("id"),
                 "stream": m["stream"],
                 "start_time": start,
                 # raw replay frame; ballchasing's viewer timeline is frame / 30
@@ -103,6 +123,7 @@ def parse_events(path: Path, salt: str) -> pd.DataFrame:
                 if m.get("primary_player")
                 else None,
                 "confidence": m.get("confidence"),
+                "payload": json.dumps(_hash_players(payload, salt)) if payload else None,
             }
         )
     return pd.DataFrame(rows)

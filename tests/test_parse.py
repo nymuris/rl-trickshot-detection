@@ -3,6 +3,8 @@ which cannot be committed."""
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -50,13 +52,18 @@ def fake_replay(monkeypatch):
         "events": [
             {
                 "meta": {
+                    "id": "flick:300:0",
                     "stream": "flick",
                     "scope": "player",
                     "timing": {"start_time": 10.0, "end_time": 10.5},
                     "primary_player": PSN,
                     "team_is_team_0": False,
                     "confidence": 0.57,
-                }
+                },
+                "payload": {
+                    "kind": "flick",
+                    "payload": {"player": PSN, "ball_speed_change": 900.0, "near": [{"p": STEAM}]},
+                },
             },
             {"meta": {"stream": "ball_half", "scope": "team", "timing": {"start_time": 5.6}}},
             {
@@ -189,6 +196,19 @@ def test_moment_events_get_start_equal_to_end(fake_replay, tmp_path):
     assert moment["start_time"] == moment["end_time"] == pytest.approx(6.83)
     assert moment["player"] == player_hash(STEAM, SALT)
     assert moment["start_frame"] == 0
+
+
+def test_events_keep_the_parser_id_and_a_payload_without_raw_player_ids(fake_replay, tmp_path):
+    ev = parse.parse_events(tmp_path / "x.replay", SALT)
+    assert ev["id"].iloc[0] == "flick:300:0"
+    payload = json.loads(ev["payload"].iloc[0])
+    assert payload == {
+        "player": player_hash(PSN, SALT),
+        "ball_speed_change": 900.0,
+        "near": [{"p": player_hash(STEAM, SALT)}],
+    }
+    assert "5479606092649864511" not in ev["payload"].iloc[0]
+    assert pd.isna(ev["payload"].iloc[1])  # event without a payload
 
 
 def test_parse_replay_writes_three_parquet_files(fake_replay, monkeypatch, tmp_path):
