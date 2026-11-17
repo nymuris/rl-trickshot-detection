@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 
 from rl_mechanics.ingest import RAW_DIR, Ballchasing
+from rl_mechanics.label import missed_ceiling_shots
 from rl_mechanics.parse import INTERIM_DIR, parse_replay
 from rl_mechanics.review import REVIEW_DIR, sample_for_review, score
 
@@ -44,6 +45,13 @@ def review(args: argparse.Namespace) -> None:
     print("open each link, jump to watch_from, follow that car, set verdict to y or n")
 
 
+def missed(args: argparse.Namespace) -> None:
+    candidates = missed_ceiling_shots()
+    sheet = sample_for_review("ceiling_shot_missed", n=len(candidates), candidates=candidates)
+    print(f"{len(candidates)} possible ceiling shots the detector did not report: {sheet}")
+    print("open each link, jump to watch_from, follow that car, set verdict to y or n")
+
+
 def score_cmd(args: argparse.Namespace) -> None:
     sheet = REVIEW_DIR / f"{args.stream}.csv"
     if not sheet.exists():
@@ -69,6 +77,9 @@ def main(argv: list[str] | None = None) -> None:
     r.add_argument("--n", type=int, default=50)
     r.add_argument("--seed", type=int, default=0)
     r.set_defaults(func=review)
+
+    m = sub.add_parser("missed", help="ceiling shots our own rule finds but the detector missed")
+    m.set_defaults(func=missed)
 
     s = sub.add_parser("score", help="precision of a detector from your review verdicts")
     s.add_argument("stream")

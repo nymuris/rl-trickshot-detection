@@ -117,11 +117,16 @@ def sample_for_review(
     seed: int = 0,
     interim: Path = INTERIM_DIR,
     out_dir: Path = REVIEW_DIR,
+    candidates: pd.DataFrame | None = None,
 ) -> Path:
-    """Add up to n new events of `stream` to its review sheet. Keeps existing verdicts."""
+    """Add up to n new events to the review sheet `<stream>.csv`. Keeps existing verdicts.
+
+    Events come from the detector stream `stream`, or from `candidates` if given
+    (same columns as all_events: event_id, replay_id, start/end time, frame, player).
+    """
     sheet = out_dir / f"{stream}.csv"
     existing = pd.read_csv(sheet, dtype=str) if sheet.exists() else pd.DataFrame(columns=COLUMNS)
-    new = all_events(stream, interim)
+    new = all_events(stream, interim) if candidates is None else candidates
     new = new[~new["event_id"].isin(existing["event_id"])]
     new = new.sample(n=min(n, len(new)), random_state=seed)
 

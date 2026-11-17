@@ -1,0 +1,70 @@
+"""Offline tests for our own ceiling-shot rule."""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+from rl_mechanics.label import ceiling_rule, unmatched
+
+PLAYERS = pd.DataFrame({"slot": [0], "team": [0], "player": ["aaa"]})
+
+
+def frames_with(z, roll):
+    t = np.arange(len(z)) / 30
+    return pd.DataFrame({"time": t, "p0_position_z": z, "p0_rotation_x": roll})
+
+
+def touches(*times):
+    return pd.DataFrame(
+        {
+            "stream": "touch",
+            "player": "aaa",
+            "start_time": list(times),
+            "end_time": list(times),
+            "start_frame": [t * 30 for t in times],
+        }
+    )
+
+
+def test_upside_down_on_ceiling_then_touch_is_a_ceiling_shot():
+    # 1 s on the ceiling upside down, then falling; touch 0.5 s after leaving
+    z = np.r_[np.full(30, 2030.0), np.linspace(1900, 500, 60)]
+    roll = np.r_[np.full(30, 3.14), np.full(60, 0.5)]
+    hits = ceiling_rule(frames_with(z, roll), PLAYERS, touches(1.5))
+    assert len(hits) == 1
+    assert hits.loc[0, "start_time"] == 1.0  # first frame off the ceiling
+    assert hits.loc[0, "end_time"] == 1.5
+
+
+def test_roof_against_ceiling_does_not_count():
+    z = np.r_[np.full(30, 2030.0), np.linspace(1900, 500, 60)]
+    roll = np.zeros(90)  # upright: roof touches the ceiling, wheels do not
+    assert ceiling_rule(frames_with(z, roll), PLAYERS, touches(1.5)).empty
+
+
+def test_touch_too_late_does_not_count():
+    z = np.r_[np.full(30, 2030.0), np.linspace(1900, 17, 90)]
+    roll = np.r_[np.full(30, 3.14), np.zeros(90)]
+    assert ceiling_rule(frames_with(z, roll), PLAYERS, touches(3.5)).empty
+
+
+def test_bouncing_on_ceiling_gives_one_shot():
+    on, off = np.full(10, 2030.0), np.full(5, 1950.0)
+    z = np.r_[on, off, on, np.linspace(1900, 500, 60)]
+    roll = np.full(len(z), 3.14)
+    hits = ceiling_rule(frames_with(z, roll), PLAYERS, touches(1.8))
+    assert len(hits) == 1
+    assert hits.loc[0, "start_time"] == 25 / 30  # the last exit
+
+
+def test_unmatched_keeps_only_events_without_a_nearby_reference():
+    found = pd.DataFrame(
+        {
+            "player": ["aaa", "aaa", "bbb"],
+            "start_time": [10.0, 50.0, 10.0],
+            "end_time": [11.0, 51.0, 11.0],
+        }
+    )
+    reference = pd.DataFrame({"player": ["aaa"], "start_time": [12.5]})
+    assert unmatched(found, reference)["start_time"].tolist() == [50.0, 10.0]
