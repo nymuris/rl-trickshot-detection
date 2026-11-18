@@ -1,6 +1,6 @@
 """Hand-check detected mechanics.
 
-rlm review ceiling_shot --n 50   # returns data/review/ceiling_shot.csv + PNGs
+rlm review ceiling_shot --n 50   # labels/ceiling_shot.csv + PNGs in data/review/
 (open each link, jump to watch_from, follow that car, set verdict to y or n)
 rlm score ceiling_shot           # how many were real
 """
@@ -20,7 +20,8 @@ from matplotlib.figure import Figure
 
 from rl_mechanics.parse import INTERIM_DIR
 
-REVIEW_DIR = Path("data/review")
+LABEL_DIR = Path("labels")  # review sheets with the verdicts: hand-made, so kept in git
+REVIEW_DIR = Path("data/review")  # event plots: rebuilt from the parsed replays
 CEILING = 2044  # uu
 PAD = 2.0  # seconds shown before and after an event
 REPLAY_URL = "https://ballchasing.com/replay/{}"
@@ -120,22 +121,25 @@ def sample_for_review(
     n: int = 50,
     seed: int = 0,
     interim: Path = INTERIM_DIR,
-    out_dir: Path = REVIEW_DIR,
+    label_dir: Path = LABEL_DIR,
+    png_dir: Path = REVIEW_DIR,
     candidates: pd.DataFrame | None = None,
 ) -> Path:
     """Add up to n new events to the review sheet `<stream>.csv`. Keeps existing verdicts.
+    The sheet goes to label_dir, one plot per event to png_dir/<stream>/.
 
     Events come from the detector stream `stream`, or from `candidates` if given
     (same columns as all_events: event_id, replay_id, start/end time, frame, player).
     """
-    sheet = out_dir / f"{stream}.csv"
+    sheet = label_dir / f"{stream}.csv"
     existing = pd.read_csv(sheet, dtype=str) if sheet.exists() else pd.DataFrame(columns=COLUMNS)
     new = all_events(stream, interim) if candidates is None else candidates
     new = new[~new["event_id"].isin(existing["event_id"])]
     new = new.sample(n=min(n, len(new)), random_state=seed)
 
-    png_dir = out_dir / stream
+    png_dir = png_dir / stream
     png_dir.mkdir(parents=True, exist_ok=True)
+    label_dir.mkdir(parents=True, exist_ok=True)
     rows = []
     for replay_id, group in new.groupby("replay_id"):
         frames, players, events = load_replay(str(replay_id), interim)
@@ -149,11 +153,22 @@ def sample_for_review(
             team = dict(zip(players["player"], players["team"], strict=True)).get(ev["player"])
             car = TEAM_COLOR.get(team, "") if team is not None else ""
             link = REPLAY_URL.format(replay_id)
-            row = [ev["event_id"], replay_id, start, ev["end_time"], watch_from, car, link, png, ""]
-            rows.append(row)
+            rows.append(
+                [
+                    ev["event_id"],
+                    replay_id,
+                    start,
+                    ev["end_time"],
+                    watch_from,
+                    car,
+                    link,
+                    png.as_posix(),
+                    "",
+                ]
+            )
 
     out = pd.concat([existing, pd.DataFrame(rows, columns=COLUMNS)], ignore_index=True)
-    out.to_csv(sheet, index=False)
+    out.to_csv(sheet, index=False, lineterminator="\n")
     return sheet
 
 

@@ -7,7 +7,7 @@ import argparse
 from rl_mechanics.ingest import RAW_DIR, Ballchasing
 from rl_mechanics.label import missed_ceiling_shots
 from rl_mechanics.parse import INTERIM_DIR, parse_replay
-from rl_mechanics.review import REVIEW_DIR, sample_for_review, score
+from rl_mechanics.review import LABEL_DIR, sample_for_review, score
 
 
 def fetch(args: argparse.Namespace) -> None:
@@ -53,7 +53,7 @@ def missed(args: argparse.Namespace) -> None:
 
 
 def score_cmd(args: argparse.Namespace) -> None:
-    sheet = REVIEW_DIR / f"{args.stream}.csv"
+    sheet = LABEL_DIR / f"{args.stream}.csv"
     if not sheet.exists():
         raise SystemExit(f"no review sheet yet: run `rlm review {args.stream}` first")
     real, reviewed = score(sheet)

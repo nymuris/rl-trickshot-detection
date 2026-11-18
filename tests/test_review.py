@@ -57,15 +57,16 @@ def test_plot_event_with_and_without_player(interim, player):
 
 
 def test_resampling_keeps_verdicts_and_adds_only_new_events(interim, tmp_path):
-    out = tmp_path / "review"
-    sheet = review.sample_for_review("flick", n=2, interim=interim, out_dir=out)
+    out, labels = tmp_path / "review", tmp_path / "labels"
+    sheet = review.sample_for_review("flick", n=2, interim=interim, label_dir=labels, png_dir=out)
+    assert sheet == labels / "flick.csv"
     df = pd.read_csv(sheet, dtype=str)
     assert len(df) == 2
     assert len(list((out / "flick").glob("*.png"))) == 2
     df.loc[0, "verdict"] = "y"
     df.to_csv(sheet, index=False)
 
-    review.sample_for_review("flick", n=10, interim=interim, out_dir=out)
+    review.sample_for_review("flick", n=10, interim=interim, label_dir=labels, png_dir=out)
     after = pd.read_csv(sheet, dtype=str)
     assert len(after) == 3  # only one flick was left
     assert after.loc[0, "verdict"] == "y"
@@ -87,8 +88,8 @@ def test_cli_score(tmp_path, monkeypatch, capsys):
     with pytest.raises(SystemExit, match="rlm review flick"):
         main(["score", "flick"])
 
-    (tmp_path / "data" / "review").mkdir(parents=True)
-    pd.DataFrame({"verdict": ["y", "n"]}).to_csv("data/review/flick.csv", index=False)
+    (tmp_path / "labels").mkdir()
+    pd.DataFrame({"verdict": ["y", "n"]}).to_csv("labels/flick.csv", index=False)
     main(["score", "flick"])
     assert "flick: 1 of 2 real" in capsys.readouterr().out
 
