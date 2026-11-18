@@ -99,9 +99,14 @@ def test_cli_fetch_skips_parsed_and_survives_broken_replays(tmp_path, monkeypatc
     interim.mkdir()
     (interim / "old.events.parquet").touch()  # already parsed
 
+    def listed(rid, steam_id="1"):
+        return {"id": rid, "map_code": "cs_day_p", "uploader": {"steam_id": steam_id, "name": "N"}}
+
     class FakeBC:
         def list_replays(self, limit, **filters):
-            yield from ({"id": i} for i in ["old", "bad", "a", "b", "c"])
+            yield from (listed(i) for i in ["old", "bad", "a"])
+            yield from (listed(i, "2") for i in ["bulk1", "bulk2", "bulk3"])
+            yield from (listed(i, "3") for i in ["b", "c"])
 
         def download(self, rid, out_dir):
             return tmp_path / f"{rid}.replay"
@@ -113,13 +118,28 @@ def test_cli_fetch_skips_parsed_and_survives_broken_replays(tmp_path, monkeypatc
     monkeypatch.setattr(cli, "Ballchasing", FakeBC)
     monkeypatch.setattr(cli, "parse_replay", fake_parse)
     monkeypatch.setattr(cli, "INTERIM_DIR", interim)
+    monkeypatch.setattr(cli, "MANIFEST", tmp_path / "manifest.csv")
+    monkeypatch.setattr(cli, "_salt", lambda: "test-salt")
 
-    main(["fetch", "--n", "2"])
+    main(["fetch", "--n", "4", "--per-uploader", "2"])
     out = capsys.readouterr().out
     assert "skip bad: ValueError" in out
-    assert "parsed 2 new replays, 1 failed" in out
-    assert "[2/2] b" in out
+    assert "parsed 4 new replays, 1 failed" in out
+    assert "[4/4] b" in out
+    assert "bulk3" not in out  # third replay of the same uploader
     assert " c\n" not in out
+
+    rows = pd.read_csv(tmp_path / "manifest.csv", dtype=str).set_index("replay_id").to_dict("index")
+    assert list(rows) == ["bad", "a", "bulk1", "bulk2", "b"]
+    assert rows["bad"]["status"] == "failed"
+    assert rows["bad"]["error"] == "ValueError: unsupported replay"
+    assert (rows["a"]["status"], rows["a"]["map"]) == ("ok", "cs_day_p")
+    assert len(rows["a"]["uploader"]) == 12  # hashed, like players
+    assert rows["a"]["uploader"] != rows["b"]["uploader"]
+
+    main(["fetch", "--n", "1", "--per-uploader", "2"])  # failed replays are tried again
+    assert "skip bad: ValueError" in capsys.readouterr().out
+    assert len(pd.read_csv(tmp_path / "manifest.csv")) == 5  # still one row per replay
 
 
 def test_viewer_time():

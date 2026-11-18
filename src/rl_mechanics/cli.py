@@ -3,16 +3,53 @@
 from __future__ import annotations
 
 import argparse
+from importlib.metadata import version
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
 
 from rl_mechanics.ingest import RAW_DIR, Ballchasing
 from rl_mechanics.label import missed_ceiling_shots
-from rl_mechanics.parse import INTERIM_DIR, parse_replay
+from rl_mechanics.parse import INTERIM_DIR, _salt, parse_replay, player_hash
 from rl_mechanics.review import LABEL_DIR, sample_for_review, score
+
+MANIFEST = Path("data/manifest.csv")
+
+
+def manifest_row(rep: dict, salt: str) -> dict[str, Any]:
+    """What the ballchasing listing says about one replay, without names or raw IDs."""
+    steam_id = (rep.get("uploader") or {}).get("steam_id")
+    return {
+        "replay_id": rep["id"],
+        "date": rep.get("date"),
+        "uploaded": rep.get("created"),
+        "playlist": rep.get("playlist_id"),
+        "map": rep.get("map_code"),
+        "duration": rep.get("duration"),
+        "min_rank": (rep.get("min_rank") or {}).get("id"),
+        "max_rank": (rep.get("max_rank") or {}).get("id"),
+        "uploader": player_hash({"Steam": steam_id}, salt) if steam_id else None,
+        "parser": version("subtr-actor-py"),
+        "status": "ok",
+        "error": None,
+    }
+
+
+def read_manifest(path: Path) -> pd.DataFrame:
+    if path.exists():
+        return pd.read_csv(path, dtype=str)
+    return pd.DataFrame(columns=list(manifest_row({"id": ""}, "")), dtype=str)
 
 
 def fetch(args: argparse.Namespace) -> None:
-    """Download and parse replays that are not parsed yet."""
+    """Download and parse replays that are not parsed yet. Every replay tried gets
+    a row in the manifest; failed ones are tried again next time."""
     bc = Ballchasing()
+    salt = _salt()
+    manifest = read_manifest(MANIFEST)
+    ok = manifest[manifest["status"] == "ok"]
+    per_uploader = ok["uploader"].value_counts().to_dict()
     filters = {"playlist": args.playlist}
     if args.min_rank:
         filters["min_rank"] = args.min_rank
@@ -22,20 +59,31 @@ def fetch(args: argparse.Namespace) -> None:
         filters["replay_date_after"] = f"{args.after}T00:00:00Z"
 
     done = failed = 0
-    for rep in bc.list_replays(limit=args.n * 3, **filters):  # spare ones for skips/failures
+    for rep in bc.list_replays(limit=args.n * 20, **filters):  # spare ones for skips/failures
         if done >= args.n:
             break
         rid = rep["id"]
         if (INTERIM_DIR / f"{rid}.events.parquet").exists():
             continue
+        row = manifest_row(rep, salt)
+        # one person uploading in bulk must not become most of the dataset
+        if per_uploader.get(row["uploader"], 0) >= args.per_uploader:
+            continue
         try:
             parse_replay(bc.download(rid, RAW_DIR))
         except Exception as e:  # one broken replay must not stop a batch
             failed += 1
-            print(f"  skip {rid}: {type(e).__name__}: {e}")
-            continue
-        done += 1
-        print(f"[{done}/{args.n}] {rid}")
+            row.update(status="failed", error=f"{type(e).__name__}: {e}")
+            print(f"  skip {rid}: {row['error']}")
+        else:
+            done += 1
+            per_uploader[row["uploader"]] = per_uploader.get(row["uploader"], 0) + 1
+            print(f"[{done}/{args.n}] {rid}")
+        manifest = pd.concat(
+            [manifest[manifest["replay_id"] != rid], pd.DataFrame([row]).astype(str)]
+        )
+        MANIFEST.parent.mkdir(parents=True, exist_ok=True)
+        manifest.to_csv(MANIFEST, index=False, lineterminator="\n")
     print(f"parsed {done} new replays, {failed} failed")
 
 
@@ -70,6 +118,9 @@ def main(argv: list[str] | None = None) -> None:
     f.add_argument("--min-rank", help="e.g. grand-champion (only works before ~May 2026)")
     f.add_argument("--before", help="upload date, YYYY-MM-DD")
     f.add_argument("--after", help="upload date, YYYY-MM-DD")
+    f.add_argument(
+        "--per-uploader", type=int, default=5, help="most replays from one uploader (default 5)"
+    )
     f.set_defaults(func=fetch)
 
     r = sub.add_parser("review", help="sample events of one mechanic for hand-checking")
