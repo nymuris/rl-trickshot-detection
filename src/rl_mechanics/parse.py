@@ -49,10 +49,25 @@ def _col(name: str) -> str:
     return name.lower().replace(" - ", "_").replace(" ", "_").replace("(", "").replace(")", "")
 
 
+def _mask_absent_cars(frames: pd.DataFrame, n_players: int) -> None:
+    """Set a car's physics to NaN on frames where it is not on the field.
+
+    The parser writes an absent car (between a goal and the next kickoff) as all
+    zeros, and no real car sits at the exact origin. Boost and jump are kept.
+    """
+    for i in range(n_players):
+        car = [c for c in frames.columns if c.startswith(f"p{i}_")]
+        body = [c for c in car if "boost" not in c and "jump" not in c]
+        position = [c for c in body if "position_" in c]
+        if position:
+            frames.loc[(frames[position] == 0).all(axis=1), body] = np.nan
+
+
 def parse_frames(path: Path, salt: str) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Return (frames, players). Frames has one row per 1/30 s; `time` is the
     replay clock in seconds, the same clock as the event times. Player columns
-    are prefixed p0_..pN_ in the parser's order (team 0 then team 1)."""
+    are prefixed p0_..pN_ in the parser's order (team 0 then team 1). A car that
+    is not on the field has NaN position, rotation and velocities."""
     meta, arr = subtr_actor.get_ndarray_with_info_from_replay_filepath(
         str(path), GLOBAL_FEATURES, PLAYER_FEATURES, FPS
     )
@@ -71,6 +86,7 @@ def parse_frames(path: Path, salt: str) -> tuple[pd.DataFrame, pd.DataFrame]:
     frames = pd.DataFrame(arr, columns=cols)
     time = frames.pop(TIME_COLUMN)  # float64: keeps sub-ms precision late in a match
     frames = frames.astype(np.float32)
+    _mask_absent_cars(frames, n_players)
     frames.insert(0, "time", time)
 
     players = pd.DataFrame(

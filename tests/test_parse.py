@@ -158,6 +158,16 @@ def test_frames_have_time_and_prefixed_player_columns(fake_replay, tmp_path):
     assert all(dtype == np.float32 for dtype in frames.dtypes.drop("time"))
 
 
+def test_absent_car_becomes_nan_but_keeps_its_boost(fake_replay, tmp_path):
+    _, arr = fake_replay
+    arr[1, 5] = 0.0  # p1 position z in frame 1: the parser's value for "no car"
+    frames, _ = parse.parse_frames(tmp_path / "x.replay", SALT)
+    assert frames["p1_position_z"].isna().tolist() == [False, True, False]
+    assert frames["p1_boost_level_raw_replay_units"].tolist() == [33.0, 34.0, 35.0]
+    assert frames["p0_position_z"].notna().all()
+    assert frames["ball_position_x"].iloc[0] == 0.0  # a zero in the ball columns is data
+
+
 def test_missing_clock_column_raises(fake_replay, tmp_path):
     meta, _ = fake_replay
     meta["column_headers"]["global_headers"] = ["Ball - position x", "Ball - position z"]
