@@ -9,12 +9,10 @@ from typing import Any
 
 import pandas as pd
 
-from rl_mechanics.ingest import RAW_DIR, Ballchasing
+from rl_mechanics.ingest import MANIFEST, RAW_DIR, Ballchasing
 from rl_mechanics.label import missed_ceiling_shots
-from rl_mechanics.parse import INTERIM_DIR, _salt, parse_replay, player_hash
+from rl_mechanics.parse import INTERIM_DIR, _salt, num_frames, parse_replay, player_hash
 from rl_mechanics.review import LABEL_DIR, sample_for_review, score
-
-MANIFEST = Path("data/manifest.csv")
 
 
 def manifest_row(rep: dict, salt: str) -> dict[str, Any]:
@@ -26,7 +24,8 @@ def manifest_row(rep: dict, salt: str) -> dict[str, Any]:
         "uploaded": rep.get("created"),
         "playlist": rep.get("playlist_id"),
         "map": rep.get("map_code"),
-        "duration": rep.get("duration"),
+        "duration": rep.get("duration"),  # s, the length of ballchasing's viewer timeline
+        "frames": None,  # raw frames in the replay, filled in after download
         "min_rank": (rep.get("min_rank") or {}).get("id"),
         "max_rank": (rep.get("max_rank") or {}).get("id"),
         "uploader": player_hash({"Steam": steam_id}, salt) if steam_id else None,
@@ -70,7 +69,9 @@ def fetch(args: argparse.Namespace) -> None:
         if per_uploader.get(row["uploader"], 0) >= args.per_uploader:
             continue
         try:
-            parse_replay(bc.download(rid, RAW_DIR))
+            path = bc.download(rid, RAW_DIR)
+            parse_replay(path)
+            row["frames"] = num_frames(path)
         except Exception as e:  # one broken replay must not stop a batch
             failed += 1
             row.update(status="failed", error=f"{type(e).__name__}: {e}")

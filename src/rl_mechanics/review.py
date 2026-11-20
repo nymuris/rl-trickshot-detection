@@ -18,6 +18,7 @@ import numpy as np
 import pandas as pd
 from matplotlib.figure import Figure
 
+from rl_mechanics.ingest import MANIFEST
 from rl_mechanics.parse import INTERIM_DIR
 
 LABEL_DIR = Path("labels")  # review sheets with the verdicts: hand-made, so kept in git
@@ -25,7 +26,7 @@ REVIEW_DIR = Path("data/review")  # event plots: rebuilt from the parsed replays
 CEILING = 2044  # uu
 PAD = 2.0  # seconds shown before and after an event
 REPLAY_URL = "https://ballchasing.com/replay/{}"
-VIEWER_FPS = 30  # ballchasing's 3D viewer plays recorded frames at 30 per second
+VIEWER_FPS = 30  # fallback when the manifest lacks a replay's duration or frame count
 LEAD = 3  # seconds: start watching before the event, which follows the setup
 TEAM_COLOR = {0: "blue", 1: "orange"}
 COLUMNS = [
@@ -41,12 +42,26 @@ COLUMNS = [
 ]
 
 
-def viewer_time(frame: float) -> str:
+def viewer_time(frame: float, sec_per_frame: float = 1 / VIEWER_FPS) -> str:
     """Position on the ballchasing viewer timeline for a raw replay frame, e.g. '1:20'."""
     if pd.isna(frame):
         return ""
-    s = int(frame // VIEWER_FPS)
+    s = int(frame * sec_per_frame)
     return f"{s // 60}:{s % 60:02d}"
+
+
+def seconds_per_frame(manifest: Path = MANIFEST) -> dict[str, float]:
+    """Viewer seconds per raw frame, per replay. The viewer stretches a replay's
+    frames over its duration, which is often about 29 frames per second, not 30."""
+    if not manifest.exists():
+        return {}
+    m = pd.read_csv(manifest, dtype=str)
+    if "frames" not in m:
+        return {}
+    m = m.dropna(subset=["duration", "frames"])
+    return dict(
+        zip(m["replay_id"], m["duration"].astype(float) / m["frames"].astype(float), strict=True)
+    )
 
 
 def load_replay(replay_id: str, interim: Path = INTERIM_DIR):
@@ -124,6 +139,7 @@ def sample_for_review(
     label_dir: Path = LABEL_DIR,
     png_dir: Path = REVIEW_DIR,
     candidates: pd.DataFrame | None = None,
+    manifest: Path = MANIFEST,
 ) -> Path:
     """Add up to n new events to the review sheet `<stream>.csv`. Keeps existing verdicts.
     The sheet goes to label_dir, one plot per event to png_dir/<stream>/.
@@ -140,16 +156,18 @@ def sample_for_review(
     png_dir = png_dir / stream
     png_dir.mkdir(parents=True, exist_ok=True)
     label_dir.mkdir(parents=True, exist_ok=True)
+    spf = seconds_per_frame(manifest)
     rows = []
     for replay_id, group in new.groupby("replay_id"):
         frames, players, events = load_replay(str(replay_id), interim)
+        sec = spf.get(str(replay_id), 1 / VIEWER_FPS)
         for _, ev in group.iterrows():
             png = png_dir / f"{ev['event_id'].replace(':', '_')}.png"
             fig = plot_event(frames, players, events, ev)
             fig.savefig(png, dpi=80)
             plt.close(fig)
             start = float(ev["start_time"])
-            watch_from = viewer_time(max(0, ev["start_frame"] - LEAD * VIEWER_FPS))
+            watch_from = viewer_time(max(0, ev["start_frame"] - LEAD / sec), sec)
             team = dict(zip(players["player"], players["team"], strict=True)).get(ev["player"])
             car = TEAM_COLOR.get(team, "") if team is not None else ""
             link = REPLAY_URL.format(replay_id)

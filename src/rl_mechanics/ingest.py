@@ -17,6 +17,7 @@ from dotenv import load_dotenv
 
 API = "https://ballchasing.com/api"
 RAW_DIR = Path("data/raw")
+MANIFEST = Path("data/manifest.csv")  # one row per replay tried, written by `rlm fetch`
 
 
 class Ballchasing:

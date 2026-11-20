@@ -44,10 +44,23 @@ def test_roof_against_ceiling_does_not_count():
     assert ceiling_rule(frames_with(z, roll), PLAYERS, touches(1.5)).empty
 
 
-def test_touch_too_late_does_not_count():
-    z = np.r_[np.full(30, 2030.0), np.linspace(1900, 17, 90)]
+def test_touch_after_landing_does_not_count():
+    # leaves the ceiling at 1 s, lands at about 3 s
+    z = np.r_[np.full(30, 2030.0), np.linspace(1900, 17, 60), np.full(30, 17.0)]
     roll = np.r_[np.full(30, 3.14), np.zeros(90)]
     assert ceiling_rule(frames_with(z, roll), PLAYERS, touches(3.5)).empty
+
+
+def test_late_touch_before_landing_counts():
+    z = np.r_[np.full(30, 2030.0), np.linspace(1900, 300, 120)]  # still in the air at 5 s
+    roll = np.r_[np.full(30, 3.14), np.zeros(120)]
+    assert len(ceiling_rule(frames_with(z, roll), PLAYERS, touches(4.0))) == 1
+
+
+def test_brushing_the_ceiling_does_not_count():
+    z = np.r_[np.linspace(1500, 1980, 20), [2030.0, 2030.0], np.linspace(1900, 500, 60)]
+    roll = np.full(len(z), 3.14)  # 2 frames on the ceiling: under 0.1 s
+    assert ceiling_rule(frames_with(z, roll), PLAYERS, touches(1.5)).empty
 
 
 def test_bouncing_on_ceiling_gives_one_shot():

@@ -145,6 +145,13 @@ def parse_events(path: Path, salt: str) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def num_frames(path: Path) -> int:
+    """Raw frames recorded in a replay (header NumFrames). ballchasing's viewer
+    stretches these over the replay's duration, so the rate is often not 30/s."""
+    headers = subtr_actor.get_replay_meta(str(path))["replay_meta"]["all_headers"]
+    return int(next(v for k, v in headers if k == "NumFrames"))
+
+
 def parse_replay(path: Path, out_dir: Path = INTERIM_DIR) -> dict[str, Path]:
     salt = _salt()
     frames, players = parse_frames(path, salt)

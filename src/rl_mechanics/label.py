@@ -1,7 +1,8 @@
 """Our own rules, to cross-check subtr-actor's detectors.
 
-Ceiling shot: the car touches the ceiling with its wheels, then hits
-the ball after leaving it. Carrying the ball up first still counts.
+Ceiling shot: the car rides the ceiling on its wheels for a moment, then
+hits the ball after leaving it and before landing on the ground. Carrying
+the ball up first still counts.
 """
 
 from __future__ import annotations
@@ -15,8 +16,9 @@ from rl_mechanics.review import load_replay
 
 CEILING_Z = 1990  # uu: car centre this high = on the ceiling (ceiling is 2044)
 UPSIDE_DOWN = 2.5  # rad: |roll| above this = wheels up (roll is pi on the ceiling)
-TOUCH_WITHIN = 2.0  # s after leaving the ceiling
-FPS = 30  # raw replay frames per second (estimate for start_frame)
+MIN_RIDE = 0.1  # s on the ceiling: shorter is a brush, not a ride
+GROUND_Z = 40  # uu: car centre this low = on the ground (17 when resting)
+FPS = 30  # frame table rows per second; also the estimate for start_frame
 COLUMNS = ["id", "stream", "player", "start_time", "end_time", "start_frame"]
 
 
@@ -29,11 +31,18 @@ def ceiling_rule(frames: pd.DataFrame, players: pd.DataFrame, events: pd.DataFra
     rows = []
     for player, slot in zip(players["player"], players["slot"], strict=True):
         p = f"p{slot}_"
-        on = (frames[p + "position_z"] > CEILING_Z) & (frames[p + "rotation_x"].abs() > UPSIDE_DOWN)
-        left = frames["time"][on.shift(fill_value=False) & ~on]  # first frame off the ceiling
+        z = frames[p + "position_z"]
+        on = (z > CEILING_Z) & (frames[p + "rotation_x"].abs() > UPSIDE_DOWN)
+        ride = on.groupby((on != on.shift()).cumsum()).transform("sum")  # frames in each run
+        exits = on.shift(fill_value=False) & ~on  # first frame off the ceiling
+        long_ride = ride.shift(fill_value=0) >= round(MIN_RIDE * FPS)
+        left = frames["time"][exits & long_ride]
+        ground = frames["time"][z < GROUND_Z]
         mine = touches[touches["player"] == player]
         for t in left:
-            hit = mine[mine["start_time"].between(t, t + TOUCH_WITHIN)]
+            landed = ground[ground > t]
+            until = landed.iloc[0] if len(landed) else float("inf")
+            hit = mine[(mine["start_time"] >= t) & (mine["start_time"] < until)]
             if len(hit):
                 h = hit.iloc[0]
                 frame = h["start_frame"] - (h["start_time"] - t) * FPS

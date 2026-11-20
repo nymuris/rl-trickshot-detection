@@ -57,8 +57,11 @@ def test_plot_event_with_and_without_player(interim, player):
 
 
 def test_resampling_keeps_verdicts_and_adds_only_new_events(interim, tmp_path):
-    out, labels = tmp_path / "review", tmp_path / "labels"
-    sheet = review.sample_for_review("flick", n=2, interim=interim, label_dir=labels, png_dir=out)
+    out, labels, manifest = tmp_path / "review", tmp_path / "labels", tmp_path / "manifest.csv"
+    # r1's viewer plays 600 frames in 25 s (24 per second); r2 is not in the manifest
+    pd.DataFrame({"replay_id": ["r1"], "duration": [25], "frames": [600]}).to_csv(manifest)
+    kw = {"interim": interim, "label_dir": labels, "png_dir": out, "manifest": manifest}
+    sheet = review.sample_for_review("flick", n=2, **kw)
     assert sheet == labels / "flick.csv"
     df = pd.read_csv(sheet, dtype=str)
     assert len(df) == 2
@@ -66,13 +69,14 @@ def test_resampling_keeps_verdicts_and_adds_only_new_events(interim, tmp_path):
     df.loc[0, "verdict"] = "y"
     df.to_csv(sheet, index=False)
 
-    review.sample_for_review("flick", n=10, interim=interim, label_dir=labels, png_dir=out)
+    review.sample_for_review("flick", n=10, **kw)
     after = pd.read_csv(sheet, dtype=str)
     assert len(after) == 3  # only one flick was left
     assert after.loc[0, "verdict"] == "y"
     rows = after.set_index("event_id")
     first = rows.loc["r1:flick:240:0"]
-    assert (first["car"], first["watch_from"]) == ("blue", "0:05")  # 8 s - 3 s
+    assert (first["car"], first["watch_from"]) == ("blue", "0:07")  # frame 240 = 10 s, - 3 s
+    assert rows.loc["r2:flick:300:0", "watch_from"] == "0:07"  # 30 per second: 10 s - 3 s
     assert rows.loc["r1:flick:450:0", "car"] == "orange"
     assert rows["car"].isna()["r2:flick:300:0"]  # event without a player
 
@@ -120,6 +124,7 @@ def test_cli_fetch_skips_parsed_and_survives_broken_replays(tmp_path, monkeypatc
     monkeypatch.setattr(cli, "INTERIM_DIR", interim)
     monkeypatch.setattr(cli, "MANIFEST", tmp_path / "manifest.csv")
     monkeypatch.setattr(cli, "_salt", lambda: "test-salt")
+    monkeypatch.setattr(cli, "num_frames", lambda path: 5000)
 
     main(["fetch", "--n", "4", "--per-uploader", "2"])
     out = capsys.readouterr().out
@@ -133,7 +138,12 @@ def test_cli_fetch_skips_parsed_and_survives_broken_replays(tmp_path, monkeypatc
     assert list(rows) == ["bad", "a", "bulk1", "bulk2", "b"]
     assert rows["bad"]["status"] == "failed"
     assert rows["bad"]["error"] == "ValueError: unsupported replay"
-    assert (rows["a"]["status"], rows["a"]["map"]) == ("ok", "cs_day_p")
+    assert (rows["a"]["status"], rows["a"]["map"], rows["a"]["frames"]) == (
+        "ok",
+        "cs_day_p",
+        "5000",
+    )
+    assert pd.isna(rows["bad"]["frames"])
     assert len(rows["a"]["uploader"]) == 12  # hashed, like players
     assert rows["a"]["uploader"] != rows["b"]["uploader"]
 
@@ -146,3 +156,5 @@ def test_viewer_time():
     assert review.viewer_time(717) == "0:23"  # goal 1 of a real replay, seen at 0:24
     assert review.viewer_time(1616) == "0:53"  # goal 2, seen at 0:54
     assert review.viewer_time(float("nan")) == ""
+    # a replay whose 9791 frames the viewer shows over 340 s: a shot at frame 7546, seen at 4:22
+    assert review.viewer_time(7546, 340 / 9791) == "4:22"
