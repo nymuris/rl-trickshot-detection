@@ -1,4 +1,4 @@
-"""Command line: `rlm fetch`, `rlm review`, `rlm score`. Run `rlm <command> -h` for options."""
+"""Command line: `rlm fetch`, `review`, `missed`, `score`, `touches`. See `rlm <command> -h`."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from typing import Any
 
 import pandas as pd
 
+from rl_mechanics.features import PROCESSED_DIR, touch_tables
 from rl_mechanics.ingest import MANIFEST, RAW_DIR, Ballchasing
 from rl_mechanics.label import missed_ceiling_shots
 from rl_mechanics.parse import INTERIM_DIR, _salt, num_frames, parse_replay, player_hash
@@ -109,6 +110,14 @@ def score_cmd(args: argparse.Namespace) -> None:
     print(f"{args.stream}: {real} of {reviewed} real")
 
 
+def touches(args: argparse.Namespace) -> None:
+    table = touch_tables()
+    PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
+    out = PROCESSED_DIR / "touches.parquet"
+    table.to_parquet(out, index=False)
+    print(f"{len(table)} touches from {table['replay_id'].nunique()} replays: {out}")
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="rlm", description="Rocket League mechanics detection")
     sub = p.add_subparsers(dest="command", required=True)
@@ -136,6 +145,9 @@ def main(argv: list[str] | None = None) -> None:
     s = sub.add_parser("score", help="precision of a detector from your review verdicts")
     s.add_argument("stream")
     s.set_defaults(func=score_cmd)
+
+    t = sub.add_parser("touches", help="one row per ball touch, from all parsed replays")
+    t.set_defaults(func=touches)
 
     args = p.parse_args(argv)
     args.func(args)
