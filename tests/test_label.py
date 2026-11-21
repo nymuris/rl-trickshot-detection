@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from rl_mechanics.label import ceiling_rule, unmatched
+from rl_mechanics.label import ceiling_rule, flip_reset_rule, unmatched
 
 PLAYERS = pd.DataFrame({"slot": [0], "team": [0], "player": ["aaa"]})
 
@@ -83,3 +83,35 @@ def test_unmatched_keeps_only_events_without_a_nearby_reference():
     reference = pd.DataFrame({"player": ["aaa"], "start_time": [12.5]})
     assert unmatched(found, reference)["start_time"].tolist() == [50.0, 10.0]
     assert list(unmatched(found.iloc[:0], reference).columns) == list(found.columns)
+
+
+def wheel_touches(rows):
+    cols = ["time", "ball_up", "ball_forward", "ball_left", "surface"]
+    t = pd.DataFrame(rows, columns=cols)
+    return t.assign(
+        replay_id="r1",
+        player="aaa",
+        frame=(t["time"] * 30).round().astype(int),
+        event_id=[f"touch:{f}:0" for f in (t["time"] * 30).round().astype(int)],
+    )
+
+
+def test_ball_under_the_wheels_in_the_air_is_a_flip_reset():
+    hits = flip_reset_rule(wheel_touches([(10.0, -100, 20, 0, "air")]))
+    assert hits.loc[0, "event_id"] == "r1:flip_reset_rule:300:0"
+    assert hits.loc[0, "start_frame"] == 300
+
+
+def test_nose_hit_wall_touch_and_ball_beside_the_car_are_not_flip_resets():
+    rows = [
+        (10.0, -100, 150, 0, "air"),  # under the nose
+        (20.0, -100, 20, 0, "wall"),
+        (30.0, -100, 20, 100, "air"),  # beside the car
+        (40.0, 10, 20, 0, "air"),  # not below the car
+    ]
+    assert flip_reset_rule(wheel_touches(rows)).empty
+
+
+def test_touches_in_one_contact_give_one_flip_reset():
+    rows = [(10.0, -100, 20, 0, "air"), (10.1, -100, 20, 0, "air"), (12.0, -100, 20, 0, "air")]
+    assert flip_reset_rule(wheel_touches(rows))["start_time"].tolist() == [10.0, 12.0]

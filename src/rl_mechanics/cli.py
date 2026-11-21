@@ -11,7 +11,7 @@ import pandas as pd
 
 from rl_mechanics.features import PROCESSED_DIR, touch_tables
 from rl_mechanics.ingest import MANIFEST, RAW_DIR, Ballchasing
-from rl_mechanics.label import missed_ceiling_shots
+from rl_mechanics.label import flip_reset_rule, missed_ceiling_shots
 from rl_mechanics.parse import INTERIM_DIR, _salt, num_frames, parse_replay, player_hash
 from rl_mechanics.review import LABEL_DIR, sample_for_review, score
 
@@ -90,7 +90,8 @@ def fetch(args: argparse.Namespace) -> None:
 
 
 def review(args: argparse.Namespace) -> None:
-    sheet = sample_for_review(args.stream, n=args.n, seed=args.seed)
+    rule = flip_reset_rule(touch_tables()) if args.stream == "flip_reset_rule" else None
+    sheet = sample_for_review(args.stream, n=args.n, seed=args.seed, candidates=rule)
     print(f"review sheet: {sheet}")
     print("open each link, jump to watch_from, follow that car, set verdict to y or n")
 
@@ -134,7 +135,9 @@ def main(argv: list[str] | None = None) -> None:
     f.set_defaults(func=fetch)
 
     r = sub.add_parser("review", help="sample events of one mechanic for hand-checking")
-    r.add_argument("stream", help="e.g. ceiling_shot, flick, air_dribble, flip_reset")
+    r.add_argument(
+        "stream", help="e.g. ceiling_shot, flip_reset, or flip_reset_rule (our own rule)"
+    )
     r.add_argument("--n", type=int, default=50)
     r.add_argument("--seed", type=int, default=0)
     r.set_defaults(func=review)

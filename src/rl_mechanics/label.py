@@ -3,6 +3,8 @@
 Ceiling shot: the car rides the ceiling on its wheels for a moment, then
 hits the ball after leaving it and before landing on the ground. Carrying
 the ball up first still counts.
+
+Flip reset: the car touches the ball with its wheels while in the air.
 """
 
 from __future__ import annotations
@@ -20,6 +22,12 @@ MIN_RIDE = 0.1  # s on the ceiling: shorter is a brush, not a ride
 GROUND_Z = 40  # uu: car centre this low = on the ground (17 when resting)
 FPS = 30  # frame table rows per second; also the estimate for start_frame
 COLUMNS = ["id", "stream", "player", "start_time", "end_time", "start_frame"]
+# Octane hitbox in the car's frame, from the car's centre: the wheels' footprint
+FOOTPRINT_FORWARD = (-45, 73)  # uu
+FOOTPRINT_LEFT = 42  # uu
+FOOTPRINT_MARGIN = 30  # uu: about one frame of ball movement
+BALL_BELOW = 80  # uu: ball centre this far below the car centre (ball radius 92)
+SAME_RESET = 0.5  # s: wheel touches closer than this are one reset
 
 
 def ceiling_rule(frames: pd.DataFrame, players: pd.DataFrame, events: pd.DataFrame) -> pd.DataFrame:
@@ -51,6 +59,34 @@ def ceiling_rule(frames: pd.DataFrame, players: pd.DataFrame, events: pd.DataFra
     out = pd.DataFrame(rows, columns=COLUMNS)
     # bouncing on the ceiling gives several exits before one touch: keep the last
     return out.drop_duplicates(["player", "end_time"], keep="last").reset_index(drop=True)
+
+
+def flip_reset_rule(touches: pd.DataFrame) -> pd.DataFrame:
+    """Flip resets by our rule, from the touch table of `rlm touches`."""
+    lo, hi = FOOTPRINT_FORWARD
+    m = FOOTPRINT_MARGIN
+    wheels = (
+        (touches["surface"] == "air")
+        & (touches["ball_up"] < -BALL_BELOW)
+        & touches["ball_forward"].between(lo - m, hi + m)
+        & (touches["ball_left"].abs() < FOOTPRINT_LEFT + m)
+    )
+    hits = touches[wheels].sort_values(["replay_id", "player", "time"])
+    gap = hits.groupby(["replay_id", "player"])["time"].diff()
+    hits = hits[~(gap < SAME_RESET)]
+    rule_id = "flip_reset_rule:" + hits["event_id"].str.split("touch:").str[-1]
+    return pd.DataFrame(
+        {
+            "event_id": hits["replay_id"] + ":" + rule_id,
+            "replay_id": hits["replay_id"],
+            "id": rule_id,
+            "stream": "flip_reset_rule",
+            "player": hits["player"],
+            "start_time": hits["time"],
+            "end_time": hits["time"],
+            "start_frame": hits["frame"],
+        }
+    ).reset_index(drop=True)
 
 
 def unmatched(found: pd.DataFrame, reference: pd.DataFrame, slack: float = 2.0) -> pd.DataFrame:

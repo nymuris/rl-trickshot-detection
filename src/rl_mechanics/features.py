@@ -52,7 +52,10 @@ def touch_table(frames: pd.DataFrame, players: pd.DataFrame, events: pd.DataFram
         i = max(int(time.searchsorted(t, side="right")) - 1, 0)
         tags = _tags(payload)
         tag_groups |= tags.keys()
-        rows.append({"event_id": e["id"], "player": e["player"], "time": t, "i": i} | tags)
+        frame = payload.get("frame", e.get("start_frame"))
+        rows.append(
+            {"event_id": e["id"], "player": e["player"], "time": t, "frame": frame, "i": i} | tags
+        )
     if not rows:
         return pd.DataFrame()
     out = pd.DataFrame(rows)
