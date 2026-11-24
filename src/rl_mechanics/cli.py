@@ -10,7 +10,7 @@ from typing import Any
 import pandas as pd
 
 from rl_mechanics.features import PROCESSED_DIR, touch_tables
-from rl_mechanics.ingest import MANIFEST, RAW_DIR, Ballchasing
+from rl_mechanics.ingest import MANIFEST, RAW_DIR, Ballchasing, RateLimited
 from rl_mechanics.label import flip_reset_rule, missed_ceiling_shots
 from rl_mechanics.parse import INTERIM_DIR, _salt, num_frames, parse_replay, player_hash
 from rl_mechanics.review import LABEL_DIR, sample_for_review, score
@@ -59,33 +59,38 @@ def fetch(args: argparse.Namespace) -> None:
         filters["replay_date_after"] = f"{args.after}T00:00:00Z"
 
     done = failed = 0
-    for rep in bc.list_replays(limit=args.n * 20, **filters):  # spare ones for skips/failures
-        if done >= args.n:
-            break
-        rid = rep["id"]
-        if (INTERIM_DIR / f"{rid}.events.parquet").exists():
-            continue
-        row = manifest_row(rep, salt)
-        # one person uploading in bulk must not become most of the dataset
-        if per_uploader.get(row["uploader"], 0) >= args.per_uploader:
-            continue
-        try:
-            path = bc.download(rid, RAW_DIR)
-            parse_replay(path)
-            row["frames"] = num_frames(path)
-        except Exception as e:  # one broken replay must not stop a batch
-            failed += 1
-            row.update(status="failed", error=f"{type(e).__name__}: {e}")
-            print(f"  skip {rid}: {row['error']}")
-        else:
-            done += 1
-            per_uploader[row["uploader"]] = per_uploader.get(row["uploader"], 0) + 1
-            print(f"[{done}/{args.n}] {rid}")
-        manifest = pd.concat(
-            [manifest[manifest["replay_id"] != rid], pd.DataFrame([row]).astype(str)]
-        )
-        MANIFEST.parent.mkdir(parents=True, exist_ok=True)
-        manifest.to_csv(MANIFEST, index=False, lineterminator="\n")
+    try:
+        for rep in bc.list_replays(limit=args.n * 20, **filters):  # spare ones for skips
+            if done >= args.n:
+                break
+            rid = rep["id"]
+            if (INTERIM_DIR / f"{rid}.events.parquet").exists():
+                continue
+            row = manifest_row(rep, salt)
+            # one person uploading in bulk must not become most of the dataset
+            if per_uploader.get(row["uploader"], 0) >= args.per_uploader:
+                continue
+            try:
+                path = bc.download(rid, RAW_DIR)
+                parse_replay(path)
+                row["frames"] = num_frames(path)
+            except RateLimited:
+                raise
+            except Exception as e:  # one broken replay must not stop a batch
+                failed += 1
+                row.update(status="failed", error=f"{type(e).__name__}: {e}")
+                print(f"  skip {rid}: {row['error']}")
+            else:
+                done += 1
+                per_uploader[row["uploader"]] = per_uploader.get(row["uploader"], 0) + 1
+                print(f"[{done}/{args.n}] {rid}")
+            manifest = pd.concat(
+                [manifest[manifest["replay_id"] != rid], pd.DataFrame([row]).astype(str)]
+            )
+            MANIFEST.parent.mkdir(parents=True, exist_ok=True)
+            manifest.to_csv(MANIFEST, index=False, lineterminator="\n")
+    except RateLimited as e:
+        print(f"stopped: {e}")
     print(f"parsed {done} new replays, {failed} failed")
 
 

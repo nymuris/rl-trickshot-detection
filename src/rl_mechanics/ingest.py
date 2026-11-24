@@ -1,6 +1,6 @@
 """ballchasing.com API client: list, inspect and download replays.
 
-Free-tier limits: list 2/s and 500/h, download 1/s and 200/h.
+Free-tier limits: list 2/s and 500/h, download 1/s and 50 replays per day (UTC).
 The token is read from BALLCHASING_TOKEN inside the .env.
 """
 
@@ -18,6 +18,11 @@ from dotenv import load_dotenv
 API = "https://ballchasing.com/api"
 RAW_DIR = Path("data/raw")
 MANIFEST = Path("data/manifest.csv")  # one row per replay tried, written by `rlm fetch`
+MAX_WAIT = 60  # s: a longer Retry-After means a daily limit, so give up instead
+
+
+class RateLimited(RuntimeError):
+    """ballchasing asks to wait longer than MAX_WAIT, e.g. the daily download limit."""
 
 
 class Ballchasing:
@@ -42,7 +47,14 @@ class Ballchasing:
             if r.status_code != 429:
                 r.raise_for_status()
                 return r
-            time.sleep(float(r.headers.get("Retry-After", 2 ** (attempt + 1))))
+            wait = float(r.headers.get("Retry-After", 2 ** (attempt + 1)))
+            if wait > MAX_WAIT:
+                try:
+                    reason = r.json()["error"]
+                except Exception:
+                    reason = f"retry after {wait:.0f} s"
+                raise RateLimited(reason)
+            time.sleep(wait)
         raise RuntimeError(f"rate limited after {self.max_retries} retries: {url}")
 
     def list_replays(self, limit: int = 50, **filters) -> Iterator[dict]:

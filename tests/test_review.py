@@ -8,6 +8,7 @@ import pytest
 
 from rl_mechanics import cli, review
 from rl_mechanics.cli import main
+from rl_mechanics.ingest import RateLimited
 
 
 def write_replay(interim, replay_id, events):
@@ -150,6 +151,30 @@ def test_cli_fetch_skips_parsed_and_survives_broken_replays(tmp_path, monkeypatc
     main(["fetch", "--n", "1", "--per-uploader", "2"])  # failed replays are tried again
     assert "skip bad: ValueError" in capsys.readouterr().out
     assert len(pd.read_csv(tmp_path / "manifest.csv")) == 5  # still one row per replay
+
+
+def test_cli_fetch_stops_at_the_daily_limit(tmp_path, monkeypatch, capsys):
+    class FakeBC:
+        def list_replays(self, limit, **filters):
+            yield from ({"id": i, "uploader": {"steam_id": i}} for i in ["a", "b", "c"])
+
+        def download(self, rid, out_dir):
+            if rid != "a":
+                raise RateLimited("daily limit reached")
+            return tmp_path / f"{rid}.replay"
+
+    monkeypatch.setattr(cli, "Ballchasing", FakeBC)
+    monkeypatch.setattr(cli, "parse_replay", lambda path: None)
+    monkeypatch.setattr(cli, "INTERIM_DIR", tmp_path)
+    monkeypatch.setattr(cli, "MANIFEST", tmp_path / "manifest.csv")
+    monkeypatch.setattr(cli, "_salt", lambda: "test-salt")
+    monkeypatch.setattr(cli, "num_frames", lambda path: 5000)
+
+    main(["fetch", "--n", "3"])
+    out = capsys.readouterr().out
+    assert "stopped: daily limit reached" in out
+    assert "parsed 1 new replays, 0 failed" in out
+    assert pd.read_csv(tmp_path / "manifest.csv")["replay_id"].tolist() == ["a"]
 
 
 def test_viewer_time():

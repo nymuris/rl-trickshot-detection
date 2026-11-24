@@ -122,6 +122,15 @@ def test_gives_up_after_max_retries():
         first(bc)
 
 
+def test_daily_limit_raises_with_the_server_message(no_env_and_no_sleep):
+    daily = {"error": "daily limit reached"}
+    bc, session = client(FakeResponse(status=429, json=daily, headers={"Retry-After": "15379"}))
+    with pytest.raises(ingest.RateLimited, match="daily limit reached"):
+        first(bc)
+    assert len(session.calls) == 1
+    assert not [s for s in no_env_and_no_sleep if s > 1]
+
+
 def test_other_http_errors_are_not_retried():
     bc, session = client(FakeResponse(status=404))
     with pytest.raises(requests.HTTPError):
