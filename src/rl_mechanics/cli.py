@@ -131,8 +131,9 @@ def main(argv: list[str] | None = None) -> None:
     f = sub.add_parser("fetch", help="download and parse replays from ballchasing")
     f.add_argument("--n", type=int, default=20, help="new replays to parse (default 20)")
     f.add_argument("--playlist", default="ranked-doubles")
-    f.add_argument("--min-rank", help="e.g. grand-champion (only works before ~May 2026)")
-    f.add_argument("--before", help="upload date, YYYY-MM-DD")
+    # ballchasing stopped recording ranks around May 2026, so the filter needs --before
+    f.add_argument("--min-rank", default="grand-champion", help="default grand-champion")
+    f.add_argument("--before", default="2026-05-01", help="upload date, default 2026-05-01")
     f.add_argument("--after", help="upload date, YYYY-MM-DD")
     f.add_argument(
         "--per-uploader", type=int, default=5, help="most replays from one uploader (default 5)"
