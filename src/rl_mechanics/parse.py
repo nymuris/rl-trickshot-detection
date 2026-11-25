@@ -1,4 +1,5 @@
-"""Replay -> frame table (30 Hz) + subtr-actor's built-in mechanic events.
+"""Replay -> frame table (30 Hz) + subtr-actor's built-in mechanic events, and
+reading them back from data/interim/.
 
 Player names and platform IDs never leave this module since each player becomes a
 salted hash (PLAYER_ID_SALT in .env).
@@ -17,7 +18,8 @@ import pandas as pd
 import subtr_actor
 from dotenv import load_dotenv
 
-FPS = 30.0
+from rl_mechanics.arena import FPS, car_column
+
 GLOBAL_FEATURES = ["CurrentTime", "BallRigidBody"]
 TIME_COLUMN = "current_time"
 PLAYER_FEATURES = ["PlayerRigidBody", "PlayerBoost", "PlayerAnyJump"]
@@ -26,7 +28,7 @@ INTERIM_DIR = Path("data/interim")
 PLATFORMS = {"Steam", "Epic", "PlayStation", "PsyNet", "Xbox", "Switch", "QQ", "SplitScreen"}
 
 
-def _salt() -> str:
+def player_salt() -> str:
     load_dotenv()
     salt = os.environ.get("PLAYER_ID_SALT")
     if not salt:
@@ -56,7 +58,7 @@ def _mask_absent_cars(frames: pd.DataFrame, n_players: int) -> None:
     zeros, and no real car sits at the exact origin. Boost and jump are kept.
     """
     for i in range(n_players):
-        car = [c for c in frames.columns if c.startswith(f"p{i}_")]
+        car = [c for c in frames.columns if c.startswith(car_column(i, ""))]
         body = [c for c in car if "boost" not in c and "jump" not in c]
         position = [c for c in body if "position_" in c]
         if position:
@@ -68,35 +70,44 @@ def parse_frames(path: Path, salt: str) -> tuple[pd.DataFrame, pd.DataFrame]:
     replay clock in seconds, the same clock as the event times. Player columns
     are prefixed p0_..pN_ in the parser's order (team 0 then team 1). A car that
     is not on the field has NaN position, rotation and velocities."""
-    meta, arr = subtr_actor.get_ndarray_with_info_from_replay_filepath(
-        str(path), GLOBAL_FEATURES, PLAYER_FEATURES, FPS
+    meta, values = subtr_actor.get_ndarray_with_info_from_replay_filepath(
+        str(path), GLOBAL_FEATURES, PLAYER_FEATURES, float(FPS)
     )
-    arr = np.asarray(arr, dtype=np.float64)
-    g = [_col(h) for h in meta["column_headers"]["global_headers"]]
-    if TIME_COLUMN not in g:
+    values = np.asarray(values, dtype=np.float64)
+    global_columns = [_col(h) for h in meta["column_headers"]["global_headers"]]
+    player_columns = [_col(h) for h in meta["column_headers"]["player_headers"]]
+    if TIME_COLUMN not in global_columns:
         raise ValueError(f"{path.name}: parser returned no {TIME_COLUMN!r} column")
-    ph = [_col(h) for h in meta["column_headers"]["player_headers"]]
-    rm = meta["replay_meta"]
-    roster = [(0, p) for p in rm["team_zero"]] + [(1, p) for p in rm["team_one"]]
-    n_players = (arr.shape[1] - len(g)) // len(ph)
+    roster = _roster(meta["replay_meta"])
+    n_players = (values.shape[1] - len(global_columns)) // len(player_columns)
     if n_players != len(roster):
         raise ValueError(f"{path.name}: {n_players} player blocks but {len(roster)} on roster")
+    columns = global_columns + [car_column(i, c) for i in range(n_players) for c in player_columns]
+    return _frame_table(values, columns, n_players), _player_table(roster, salt)
 
-    cols = g + [f"p{i}_{h}" for i in range(n_players) for h in ph]
-    frames = pd.DataFrame(arr, columns=cols)
+
+def _roster(replay_meta: dict) -> list[tuple[int, dict]]:
+    """(team, player info) in the parser's order: team 0 first."""
+    return [(0, p) for p in replay_meta["team_zero"]] + [(1, p) for p in replay_meta["team_one"]]
+
+
+def _frame_table(values: np.ndarray, columns: list[str], n_players: int) -> pd.DataFrame:
+    frames = pd.DataFrame(values, columns=columns)
     time = frames.pop(TIME_COLUMN)  # float64: keeps sub-ms precision late in a match
     frames = frames.astype(np.float32)
     _mask_absent_cars(frames, n_players)
     frames.insert(0, "time", time)
+    return frames
 
-    players = pd.DataFrame(
+
+def _player_table(roster: list[tuple[int, dict]], salt: str) -> pd.DataFrame:
+    return pd.DataFrame(
         {
             "slot": range(len(roster)),
-            "team": [t for t, _ in roster],
-            "player": [player_hash(p.get("remote_id"), salt) for _, p in roster],
+            "team": [team for team, _ in roster],
+            "player": [player_hash(info.get("remote_id"), salt) for _, info in roster],
         }
     )
-    return frames, players
 
 
 def _hash_players(value: Any, salt: str) -> Any:
@@ -120,29 +131,26 @@ def parse_events(path: Path, salt: str) -> pd.DataFrame:
     (stream:frame:n), unique within a replay. `payload` is the detector's
     measurements for the event as JSON, e.g. a dodge reset's `time_to_use`.
     """
-    rows = []
-    for e in subtr_actor.get_stats_events(str(path))["events"]:
-        m = e["meta"]
-        t = m.get("timing", {})
-        start = t.get("start_time", t.get("time"))
-        end = t.get("end_time", t.get("time"))
-        payload = e.get("payload", {}).get("payload")
-        rows.append(
-            {
-                "id": m.get("id"),
-                "stream": m["stream"],
-                "start_time": start,
-                # raw replay frame; ballchasing's viewer timeline is frame / 30
-                "start_frame": t.get("start_frame", t.get("frame")),
-                "end_time": end,
-                "player": player_hash(m.get("primary_player"), salt)
-                if m.get("primary_player")
-                else None,
-                "confidence": m.get("confidence"),
-                "payload": json.dumps(_hash_players(payload, salt)) if payload else None,
-            }
-        )
-    return pd.DataFrame(rows)
+    events = subtr_actor.get_stats_events(str(path))["events"]
+    return pd.DataFrame([_event_row(event, salt) for event in events])
+
+
+def _event_row(event: dict, salt: str) -> dict[str, Any]:
+    meta = event["meta"]
+    timing = meta.get("timing", {})
+    payload = event.get("payload", {}).get("payload")
+    player = meta.get("primary_player")
+    return {
+        "id": meta.get("id"),
+        "stream": meta["stream"],
+        "start_time": timing.get("start_time", timing.get("time")),
+        # raw replay frame, for the viewer time (see review.seconds_per_frame)
+        "start_frame": timing.get("start_frame", timing.get("frame")),
+        "end_time": timing.get("end_time", timing.get("time")),
+        "player": player_hash(player, salt) if player else None,
+        "confidence": meta.get("confidence"),
+        "payload": json.dumps(_hash_players(payload, salt)) if payload else None,
+    }
 
 
 def num_frames(path: Path) -> int:
@@ -153,7 +161,7 @@ def num_frames(path: Path) -> int:
 
 
 def parse_replay(path: Path, out_dir: Path = INTERIM_DIR) -> dict[str, Path]:
-    salt = _salt()
+    salt = player_salt()
     frames, players = parse_frames(path, salt)
     events = parse_events(path, salt)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -167,3 +175,34 @@ def parse_replay(path: Path, out_dir: Path = INTERIM_DIR) -> dict[str, Path]:
     players.to_parquet(out["players"], index=False)
     events.to_parquet(out["events"], index=False)
     return out
+
+
+def parsed_replays(interim: Path = INTERIM_DIR) -> list[str]:
+    """IDs of every replay parsed into `interim`, sorted."""
+    return sorted(p.name.removesuffix(".events.parquet") for p in interim.glob("*.events.parquet"))
+
+
+def load_replay(
+    replay_id: str, interim: Path = INTERIM_DIR
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """(frames, players, events) of one parsed replay."""
+    frames, players, events = (
+        pd.read_parquet(interim / f"{replay_id}.{kind}.parquet")
+        for kind in ("frames", "players", "events")
+    )
+    return frames, players, events
+
+
+def all_events(stream: str, interim: Path = INTERIM_DIR) -> pd.DataFrame:
+    """Every event of one stream across all parsed replays. `event_id` is the
+    replay id plus the parser's own event id, so it is unique across replays."""
+    parts = []
+    for replay_id in parsed_replays(interim):
+        events = pd.read_parquet(interim / f"{replay_id}.events.parquet")
+        events = events[events["stream"] == stream]
+        events.insert(0, "replay_id", replay_id)
+        events.insert(0, "event_id", replay_id + ":" + events["id"])
+        parts.append(events)
+    if not parts:
+        return pd.DataFrame(columns=["event_id", "replay_id"])
+    return pd.concat(parts, ignore_index=True)

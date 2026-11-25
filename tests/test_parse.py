@@ -135,7 +135,7 @@ def test_missing_salt_raises(monkeypatch):
     monkeypatch.setattr(parse, "load_dotenv", lambda: None)
     monkeypatch.delenv("PLAYER_ID_SALT", raising=False)
     with pytest.raises(RuntimeError, match="PLAYER_ID_SALT"):
-        parse._salt()
+        parse.player_salt()
 
 
 # --- parse_frames / parse_events ----------------------------------------------
@@ -222,7 +222,7 @@ def test_events_keep_the_parser_id_and_a_payload_without_raw_player_ids(fake_rep
 
 
 def test_parse_replay_writes_three_parquet_files(fake_replay, monkeypatch, tmp_path):
-    monkeypatch.setattr(parse, "_salt", lambda: SALT)
+    monkeypatch.setattr(parse, "player_salt", lambda: SALT)
     out = parse.parse_replay(tmp_path / "abc.replay", out_dir=tmp_path / "interim")
     assert {k: p.name for k, p in out.items()} == {
         "frames": "abc.frames.parquet",

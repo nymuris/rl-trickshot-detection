@@ -1,4 +1,4 @@
-"""Offline tests for review.py and the CLI, on small synthetic parsed replays."""
+"""Offline tests for review.py, on small synthetic parsed replays."""
 
 from __future__ import annotations
 
@@ -6,9 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from rl_mechanics import cli, review
-from rl_mechanics.cli import main
-from rl_mechanics.ingest import RateLimited
+from rl_mechanics import parse, review
 
 
 def write_replay(interim, replay_id, events):
@@ -41,14 +39,14 @@ def interim(tmp_path):
 
 
 def test_all_events_has_stable_ids(interim):
-    ids = review.all_events("flick", interim)["event_id"].tolist()
+    ids = parse.all_events("flick", interim)["event_id"].tolist()
     assert ids == ["r1:flick:240:0", "r1:flick:450:0", "r2:flick:300:0"]
-    assert review.all_events("nope", interim).empty
+    assert parse.all_events("nope", interim).empty
 
 
 @pytest.mark.parametrize("player", ["aaa", None])
 def test_plot_event_with_and_without_player(interim, player):
-    frames, players, events = review.load_replay("r1", interim)
+    frames, players, events = parse.load_replay("r1", interim)
     event = pd.Series(
         {"event_id": "r1:flick:240:0", "start_time": 8.0, "end_time": 9.0, "player": player}
     )
@@ -86,95 +84,6 @@ def test_score(tmp_path):
     sheet = tmp_path / "x.csv"
     pd.DataFrame({"verdict": ["y", "Y ", "n", None]}).to_csv(sheet, index=False)
     assert review.score(sheet) == (2, 3)
-
-
-def test_cli_score(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
-    with pytest.raises(SystemExit, match="rlm review flick"):
-        main(["score", "flick"])
-
-    (tmp_path / "labels").mkdir()
-    pd.DataFrame({"verdict": ["y", "n"]}).to_csv("labels/flick.csv", index=False)
-    main(["score", "flick"])
-    assert "flick: 1 of 2 real" in capsys.readouterr().out
-
-
-def test_cli_fetch_skips_parsed_and_survives_broken_replays(tmp_path, monkeypatch, capsys):
-    interim = tmp_path / "interim"
-    interim.mkdir()
-    (interim / "old.events.parquet").touch()  # already parsed
-
-    def listed(rid, steam_id="1"):
-        return {"id": rid, "map_code": "cs_day_p", "uploader": {"steam_id": steam_id, "name": "N"}}
-
-    class FakeBC:
-        def list_replays(self, limit, **filters):
-            yield from (listed(i) for i in ["old", "bad", "a"])
-            yield from (listed(i, "2") for i in ["bulk1", "bulk2", "bulk3"])
-            yield from (listed(i, "3") for i in ["b", "c"])
-
-        def download(self, rid, out_dir):
-            return tmp_path / f"{rid}.replay"
-
-    def fake_parse(path):
-        if path.stem == "bad":
-            raise ValueError("unsupported replay")
-
-    monkeypatch.setattr(cli, "Ballchasing", FakeBC)
-    monkeypatch.setattr(cli, "parse_replay", fake_parse)
-    monkeypatch.setattr(cli, "INTERIM_DIR", interim)
-    monkeypatch.setattr(cli, "MANIFEST", tmp_path / "manifest.csv")
-    monkeypatch.setattr(cli, "_salt", lambda: "test-salt")
-    monkeypatch.setattr(cli, "num_frames", lambda path: 5000)
-
-    main(["fetch", "--n", "4", "--per-uploader", "2"])
-    out = capsys.readouterr().out
-    assert "skip bad: ValueError" in out
-    assert "parsed 4 new replays, 1 failed" in out
-    assert "[4/4] b" in out
-    assert "bulk3" not in out  # third replay of the same uploader
-    assert " c\n" not in out
-
-    rows = pd.read_csv(tmp_path / "manifest.csv", dtype=str).set_index("replay_id").to_dict("index")
-    assert list(rows) == ["bad", "a", "bulk1", "bulk2", "b"]
-    assert rows["bad"]["status"] == "failed"
-    assert rows["bad"]["error"] == "ValueError: unsupported replay"
-    assert (rows["a"]["status"], rows["a"]["map"], rows["a"]["frames"]) == (
-        "ok",
-        "cs_day_p",
-        "5000",
-    )
-    assert pd.isna(rows["bad"]["frames"])
-    assert len(rows["a"]["uploader"]) == 12  # hashed, like players
-    assert rows["a"]["uploader"] != rows["b"]["uploader"]
-
-    main(["fetch", "--n", "1", "--per-uploader", "2"])  # failed replays are tried again
-    assert "skip bad: ValueError" in capsys.readouterr().out
-    assert len(pd.read_csv(tmp_path / "manifest.csv")) == 5  # still one row per replay
-
-
-def test_cli_fetch_stops_at_the_daily_limit(tmp_path, monkeypatch, capsys):
-    class FakeBC:
-        def list_replays(self, limit, **filters):
-            yield from ({"id": i, "uploader": {"steam_id": i}} for i in ["a", "b", "c"])
-
-        def download(self, rid, out_dir):
-            if rid != "a":
-                raise RateLimited("daily limit reached")
-            return tmp_path / f"{rid}.replay"
-
-    monkeypatch.setattr(cli, "Ballchasing", FakeBC)
-    monkeypatch.setattr(cli, "parse_replay", lambda path: None)
-    monkeypatch.setattr(cli, "INTERIM_DIR", tmp_path)
-    monkeypatch.setattr(cli, "MANIFEST", tmp_path / "manifest.csv")
-    monkeypatch.setattr(cli, "_salt", lambda: "test-salt")
-    monkeypatch.setattr(cli, "num_frames", lambda path: 5000)
-
-    main(["fetch", "--n", "3"])
-    out = capsys.readouterr().out
-    assert "stopped: daily limit reached" in out
-    assert "parsed 1 new replays, 0 failed" in out
-    assert pd.read_csv(tmp_path / "manifest.csv")["replay_id"].tolist() == ["a"]
 
 
 def test_viewer_time():

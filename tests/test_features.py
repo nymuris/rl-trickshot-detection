@@ -8,7 +8,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from rl_mechanics.features import car_axes, touch_table
+from rl_mechanics.arena import car_axes
+from rl_mechanics.features import touch_table
 
 PLAYERS = pd.DataFrame({"slot": [0], "team": [1], "player": ["aaa"]})
 

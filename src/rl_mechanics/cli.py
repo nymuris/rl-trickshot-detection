@@ -3,54 +3,30 @@
 from __future__ import annotations
 
 import argparse
-from importlib.metadata import version
-from pathlib import Path
-from typing import Any
+from collections import Counter
 
 import pandas as pd
 
-from rl_mechanics.features import PROCESSED_DIR, touch_tables
-from rl_mechanics.ingest import MANIFEST, RAW_DIR, Ballchasing, RateLimited
+from rl_mechanics.features import TOUCH_TABLE, touch_tables
+from rl_mechanics.ingest import (
+    MANIFEST,
+    RAW_DIR,
+    Ballchasing,
+    RateLimited,
+    manifest_row,
+    read_manifest,
+    update_manifest,
+)
 from rl_mechanics.label import flip_reset_rule, missed_ceiling_shots
-from rl_mechanics.parse import INTERIM_DIR, _salt, num_frames, parse_replay, player_hash
+from rl_mechanics.parse import INTERIM_DIR, num_frames, parse_replay, player_salt
 from rl_mechanics.review import LABEL_DIR, sample_for_review, score
 from rl_mechanics.train import train
 
-
-def manifest_row(rep: dict, salt: str) -> dict[str, Any]:
-    """What the ballchasing listing says about one replay, without names or raw IDs."""
-    steam_id = (rep.get("uploader") or {}).get("steam_id")
-    return {
-        "replay_id": rep["id"],
-        "date": rep.get("date"),
-        "uploaded": rep.get("created"),
-        "playlist": rep.get("playlist_id"),
-        "map": rep.get("map_code"),
-        "duration": rep.get("duration"),  # s, the length of ballchasing's viewer timeline
-        "frames": None,  # raw frames in the replay, filled in after download
-        "min_rank": (rep.get("min_rank") or {}).get("id"),
-        "max_rank": (rep.get("max_rank") or {}).get("id"),
-        "uploader": player_hash({"Steam": steam_id}, salt) if steam_id else None,
-        "parser": version("subtr-actor-py"),
-        "status": "ok",
-        "error": None,
-    }
+SPARE_LISTINGS = 20  # listings per wanted replay: most are skipped (parsed, uploader cap)
+REVIEW_HINT = "open each link, jump to watch_from, follow that car, set verdict to y or n"
 
 
-def read_manifest(path: Path) -> pd.DataFrame:
-    if path.exists():
-        return pd.read_csv(path, dtype=str)
-    return pd.DataFrame(columns=list(manifest_row({"id": ""}, "")), dtype=str)
-
-
-def fetch(args: argparse.Namespace) -> None:
-    """Download and parse replays that are not parsed yet. Every replay tried gets
-    a row in the manifest; failed ones are tried again next time."""
-    bc = Ballchasing()
-    salt = _salt()
-    manifest = read_manifest(MANIFEST)
-    ok = manifest[manifest["status"] == "ok"]
-    per_uploader = ok["uploader"].value_counts().to_dict()
+def listing_filters(args: argparse.Namespace) -> dict[str, str]:
     filters = {"playlist": args.playlist}
     if args.min_rank:
         filters["min_rank"] = args.min_rank
@@ -58,58 +34,77 @@ def fetch(args: argparse.Namespace) -> None:
         filters["replay_date_before"] = f"{args.before}T00:00:00Z"
     if args.after:
         filters["replay_date_after"] = f"{args.after}T00:00:00Z"
+    return filters
 
+
+def uploader_counts(manifest: pd.DataFrame) -> Counter:
+    """Replays parsed so far per uploader."""
+    return Counter(manifest.loc[manifest["status"] == "ok", "uploader"].dropna())
+
+
+def wanted(row: dict, per_uploader: Counter, cap: int) -> bool:
+    """Not parsed yet, and its uploader has fewer than `cap` replays, so one
+    person uploading in bulk does not become most of the dataset."""
+    already_parsed = (INTERIM_DIR / f"{row['replay_id']}.events.parquet").exists()
+    return not already_parsed and per_uploader[row["uploader"]] < cap
+
+
+def download_and_parse(client: Ballchasing, row: dict) -> dict:
+    """The manifest row after trying the replay; a broken replay is marked failed."""
+    try:
+        path = client.download(row["replay_id"], RAW_DIR)
+        parse_replay(path)
+        return row | {"frames": num_frames(path)}
+    except RateLimited:
+        raise
+    except Exception as e:  # one broken replay must not stop a batch
+        return row | {"status": "failed", "error": f"{type(e).__name__}: {e}"}
+
+
+def cmd_fetch(args: argparse.Namespace) -> None:
+    """Download and parse replays that are not parsed yet. Every replay tried gets
+    a row in the manifest; failed ones are tried again next time."""
+    client = Ballchasing()
+    salt = player_salt()
+    manifest = read_manifest(MANIFEST)
+    per_uploader = uploader_counts(manifest)
     done = failed = 0
     try:
-        for rep in bc.list_replays(limit=args.n * 20, **filters):  # spare ones for skips
+        for listing in client.list_replays(limit=args.n * SPARE_LISTINGS, **listing_filters(args)):
             if done >= args.n:
                 break
-            rid = rep["id"]
-            if (INTERIM_DIR / f"{rid}.events.parquet").exists():
+            row = manifest_row(listing, salt)
+            if not wanted(row, per_uploader, args.per_uploader):
                 continue
-            row = manifest_row(rep, salt)
-            # one person uploading in bulk must not become most of the dataset
-            if per_uploader.get(row["uploader"], 0) >= args.per_uploader:
-                continue
-            try:
-                path = bc.download(rid, RAW_DIR)
-                parse_replay(path)
-                row["frames"] = num_frames(path)
-            except RateLimited:
-                raise
-            except Exception as e:  # one broken replay must not stop a batch
-                failed += 1
-                row.update(status="failed", error=f"{type(e).__name__}: {e}")
-                print(f"  skip {rid}: {row['error']}")
-            else:
+            row = download_and_parse(client, row)
+            if row["status"] == "ok":
                 done += 1
-                per_uploader[row["uploader"]] = per_uploader.get(row["uploader"], 0) + 1
-                print(f"[{done}/{args.n}] {rid}")
-            manifest = pd.concat(
-                [manifest[manifest["replay_id"] != rid], pd.DataFrame([row]).astype(str)]
-            )
-            MANIFEST.parent.mkdir(parents=True, exist_ok=True)
-            manifest.to_csv(MANIFEST, index=False, lineterminator="\n")
+                per_uploader[row["uploader"]] += 1
+                print(f"[{done}/{args.n}] {row['replay_id']}")
+            else:
+                failed += 1
+                print(f"  skip {row['replay_id']}: {row['error']}")
+            manifest = update_manifest(manifest, row, MANIFEST)
     except RateLimited as e:
         print(f"stopped: {e}")
     print(f"parsed {done} new replays, {failed} failed")
 
 
-def review(args: argparse.Namespace) -> None:
+def cmd_review(args: argparse.Namespace) -> None:
     rule = flip_reset_rule(touch_tables()) if args.stream == "flip_reset_rule" else None
     sheet = sample_for_review(args.stream, n=args.n, seed=args.seed, candidates=rule)
     print(f"review sheet: {sheet}")
-    print("open each link, jump to watch_from, follow that car, set verdict to y or n")
+    print(REVIEW_HINT)
 
 
-def missed(args: argparse.Namespace) -> None:
+def cmd_missed(args: argparse.Namespace) -> None:
     candidates = missed_ceiling_shots()
     sheet = sample_for_review("ceiling_shot_missed", n=len(candidates), candidates=candidates)
     print(f"{len(candidates)} possible ceiling shots the detector did not report: {sheet}")
-    print("open each link, jump to watch_from, follow that car, set verdict to y or n")
+    print(REVIEW_HINT)
 
 
-def score_cmd(args: argparse.Namespace) -> None:
+def cmd_score(args: argparse.Namespace) -> None:
     sheet = LABEL_DIR / f"{args.stream}.csv"
     if not sheet.exists():
         raise SystemExit(f"no review sheet yet: run `rlm review {args.stream}` first")
@@ -117,59 +112,57 @@ def score_cmd(args: argparse.Namespace) -> None:
     print(f"{args.stream}: {real} of {reviewed} real")
 
 
-def touches(args: argparse.Namespace) -> None:
+def cmd_touches(args: argparse.Namespace) -> None:
     table = touch_tables()
-    PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
-    out = PROCESSED_DIR / "touches.parquet"
-    table.to_parquet(out, index=False)
-    print(f"{len(table)} touches from {table['replay_id'].nunique()} replays: {out}")
+    TOUCH_TABLE.parent.mkdir(parents=True, exist_ok=True)
+    table.to_parquet(TOUCH_TABLE, index=False)
+    print(f"{len(table)} touches from {table['replay_id'].nunique()} replays: {TOUCH_TABLE}")
 
 
-def train_cmd(args: argparse.Namespace) -> None:
-    table = PROCESSED_DIR / "touches.parquet"
-    if not table.exists():
+def cmd_train(args: argparse.Namespace) -> None:
+    if not TOUCH_TABLE.exists():
         raise SystemExit("no touch table yet: run `rlm touches` first")
-    print(train(pd.read_parquet(table)))
+    print(train(pd.read_parquet(TOUCH_TABLE)))
 
 
 def main(argv: list[str] | None = None) -> None:
-    p = argparse.ArgumentParser(prog="rlm", description="Rocket League mechanics detection")
-    sub = p.add_subparsers(dest="command", required=True)
+    parser = argparse.ArgumentParser(prog="rlm", description="Rocket League mechanics detection")
+    commands = parser.add_subparsers(dest="command", required=True)
 
-    f = sub.add_parser("fetch", help="download and parse replays from ballchasing")
-    f.add_argument("--n", type=int, default=20, help="new replays to parse (default 20)")
-    f.add_argument("--playlist", default="ranked-doubles")
+    fetch = commands.add_parser("fetch", help="download and parse replays from ballchasing")
+    fetch.add_argument("--n", type=int, default=20, help="new replays to parse (default 20)")
+    fetch.add_argument("--playlist", default="ranked-doubles")
     # ballchasing stopped recording ranks around May 2026, so the filter needs --before
-    f.add_argument("--min-rank", default="grand-champion", help="default grand-champion")
-    f.add_argument("--before", default="2026-05-01", help="upload date, default 2026-05-01")
-    f.add_argument("--after", help="upload date, YYYY-MM-DD")
-    f.add_argument(
+    fetch.add_argument("--min-rank", default="grand-champion", help="default grand-champion")
+    fetch.add_argument("--before", default="2026-05-01", help="upload date, default 2026-05-01")
+    fetch.add_argument("--after", help="upload date, YYYY-MM-DD")
+    fetch.add_argument(
         "--per-uploader", type=int, default=5, help="most replays from one uploader (default 5)"
     )
-    f.set_defaults(func=fetch)
+    fetch.set_defaults(func=cmd_fetch)
 
-    r = sub.add_parser("review", help="sample events of one mechanic for hand-checking")
-    r.add_argument(
+    review = commands.add_parser("review", help="sample events of one mechanic for hand-checking")
+    review.add_argument(
         "stream", help="e.g. ceiling_shot, flip_reset, or flip_reset_rule (our own rule)"
     )
-    r.add_argument("--n", type=int, default=50)
-    r.add_argument("--seed", type=int, default=0)
-    r.set_defaults(func=review)
+    review.add_argument("--n", type=int, default=50)
+    review.add_argument("--seed", type=int, default=0)
+    review.set_defaults(func=cmd_review)
 
-    m = sub.add_parser("missed", help="ceiling shots our own rule finds but the detector missed")
-    m.set_defaults(func=missed)
+    missed = commands.add_parser("missed", help="ceiling shots our rule finds, the detector not")
+    missed.set_defaults(func=cmd_missed)
 
-    s = sub.add_parser("score", help="precision of a detector from your review verdicts")
-    s.add_argument("stream")
-    s.set_defaults(func=score_cmd)
+    score_ = commands.add_parser("score", help="precision of a detector from your review verdicts")
+    score_.add_argument("stream")
+    score_.set_defaults(func=cmd_score)
 
-    t = sub.add_parser("touches", help="one row per ball touch, from all parsed replays")
-    t.set_defaults(func=touches)
+    touches = commands.add_parser("touches", help="one row per ball touch, from all parsed replays")
+    touches.set_defaults(func=cmd_touches)
 
-    tr = sub.add_parser("train", help="train and check one model per mechanic on the touch table")
-    tr.set_defaults(func=train_cmd)
+    train_ = commands.add_parser("train", help="train and check one model per mechanic")
+    train_.set_defaults(func=cmd_train)
 
-    args = p.parse_args(argv)
+    args = parser.parse_args(argv)
     args.func(args)
 
 

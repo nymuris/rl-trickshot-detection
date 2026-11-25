@@ -16,18 +16,18 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 
+from rl_mechanics.arena import CEILING, FPS, car_column
 from rl_mechanics.ingest import MANIFEST
-from rl_mechanics.parse import INTERIM_DIR
+from rl_mechanics.parse import INTERIM_DIR, all_events, load_replay
 
 LABEL_DIR = Path("labels")  # review sheets with the verdicts: hand-made, so kept in git
 REVIEW_DIR = Path("data/review")  # event plots: rebuilt from the parsed replays
-CEILING = 2044  # uu
-PAD = 2.0  # seconds shown before and after an event
+PAD = 2.0  # s shown before and after an event
+LEAD = 3  # s: start watching before the event, which follows the setup
 REPLAY_URL = "https://ballchasing.com/replay/{}"
-VIEWER_FPS = 30  # fallback when the manifest lacks a replay's duration or frame count
-LEAD = 3  # seconds: start watching before the event, which follows the setup
 TEAM_COLOR = {0: "blue", 1: "orange"}
 COLUMNS = [
     "event_id",
@@ -42,7 +42,7 @@ COLUMNS = [
 ]
 
 
-def viewer_time(frame: float, sec_per_frame: float = 1 / VIEWER_FPS) -> str:
+def viewer_time(frame: float, sec_per_frame: float = 1 / FPS) -> str:
     """Position on the ballchasing viewer timeline for a raw replay frame, e.g. '1:20'."""
     if pd.isna(frame):
         return ""
@@ -59,38 +59,8 @@ def seconds_per_frame(manifest: Path = MANIFEST) -> dict[str, float]:
     if "frames" not in m:
         return {}
     m = m.dropna(subset=["duration", "frames"])
-    return dict(
-        zip(m["replay_id"], m["duration"].astype(float) / m["frames"].astype(float), strict=True)
-    )
-
-
-def load_replay(replay_id: str, interim: Path = INTERIM_DIR):
-    """Return (frames, players, events) for one parsed replay."""
-    return tuple(
-        pd.read_parquet(interim / f"{replay_id}.{kind}.parquet")
-        for kind in ("frames", "players", "events")
-    )
-
-
-def all_events(stream: str, interim: Path = INTERIM_DIR) -> pd.DataFrame:
-    """Every event of one stream across all parsed replays.
-
-    event_id is the replay id plus the parser's own event id (stream:frame:n), so
-    it does not depend on the order of the events table.
-    """
-    parts = []
-    for path in sorted(interim.glob("*.events.parquet")):
-        replay_id = path.name.removesuffix(".events.parquet")
-        ev = pd.read_parquet(path)
-        ev = ev[ev["stream"] == stream]
-        ev.insert(0, "replay_id", replay_id)
-        ev.insert(0, "event_id", replay_id + ":" + ev["id"])
-        parts.append(ev)
-    return (
-        pd.concat(parts, ignore_index=True)
-        if parts
-        else pd.DataFrame(columns=["event_id", "replay_id"])
-    )
+    rate = m["duration"].astype(float) / m["frames"].astype(float)
+    return dict(zip(m["replay_id"], rate, strict=True))
 
 
 def plot_event(
@@ -98,37 +68,53 @@ def plot_event(
 ) -> Figure:
     """Height and car-ball distance around one event, with the player's touches marked."""
     start, end = float(event["start_time"]), float(event["end_time"])
-    win = frames[frames["time"].between(start - PAD, end + PAD)]
-    t = win["time"]
-
-    slots = dict(zip(players["player"], players["slot"], strict=True))
-    slot = slots.get(event["player"])
-    touches = events[
-        (events["stream"] == "touch")
-        & (events["player"] == event["player"])
-        & events["start_time"].between(t.min(), t.max())
-    ]["start_time"]
+    window = frames[frames["time"].between(start - PAD, end + PAD)]
+    slot = players.set_index("player")["slot"].get(event["player"])
 
     fig, (height, dist) = plt.subplots(2, 1, figsize=(9, 6), sharex=True, layout="constrained")
-    height.plot(t, win["ball_position_z"], color="0.3", label="ball")
-    height.axhline(CEILING, color="tab:orange", ls="--", lw=1, label="ceiling")
-    height.set_ylabel("height (uu)")
-    if slot is not None:
-        car = [f"p{slot}_position_{a}" for a in "xyz"]
-        ball = [f"ball_position_{a}" for a in "xyz"]
-        height.plot(t, win[car[2]], color="tab:blue", label="car")
-        gap = np.linalg.norm(win[car].to_numpy() - win[ball].to_numpy(), axis=1)
-        dist.plot(t, gap, color="tab:blue")
-    dist.set_ylabel("car-ball distance (uu)")
-    dist.set_xlabel("replay time (s)")
-    height.legend(loc="upper right", fontsize=8)
-
+    _plot_heights(height, window, slot)
+    _plot_distance(dist, window, slot)
+    touches = _touch_times(events, event["player"], window["time"])
     for ax in (height, dist):
-        ax.axvspan(start, max(end, start + 1 / 30), color="tab:red", alpha=0.15)
-        for tt in touches:
-            ax.axvline(tt, color="black", lw=0.8)
+        _mark_event_and_touches(ax, start, end, touches)
     fig.suptitle(f"{event['event_id']}  (red = event, black = touches)", fontsize=10)
     return fig
+
+
+def _plot_heights(ax: Axes, window: pd.DataFrame, slot: int | None) -> None:
+    ax.plot(window["time"], window["ball_position_z"], color="0.3", label="ball")
+    ax.axhline(CEILING, color="tab:orange", ls="--", lw=1, label="ceiling")
+    if slot is not None:
+        ax.plot(
+            window["time"], window[car_column(slot, "position_z")], color="tab:blue", label="car"
+        )
+    ax.set_ylabel("height (uu)")
+    ax.legend(loc="upper right", fontsize=8)
+
+
+def _plot_distance(ax: Axes, window: pd.DataFrame, slot: int | None) -> None:
+    if slot is not None:
+        car = window[[car_column(slot, f"position_{a}") for a in "xyz"]].to_numpy()
+        ball = window[[f"ball_position_{a}" for a in "xyz"]].to_numpy()
+        ax.plot(window["time"], np.linalg.norm(car - ball, axis=1), color="tab:blue")
+    ax.set_ylabel("car-ball distance (uu)")
+    ax.set_xlabel("replay time (s)")
+
+
+def _touch_times(events: pd.DataFrame, player: str, time: pd.Series) -> pd.Series:
+    """Start times of the player's touches within the plotted time range."""
+    touches = events[
+        (events["stream"] == "touch")
+        & (events["player"] == player)
+        & events["start_time"].between(time.min(), time.max())
+    ]
+    return touches["start_time"]
+
+
+def _mark_event_and_touches(ax: Axes, start: float, end: float, touches: pd.Series) -> None:
+    ax.axvspan(start, max(end, start + 1 / FPS), color="tab:red", alpha=0.15)
+    for touch in touches:
+        ax.axvline(touch, color="black", lw=0.8)
 
 
 def sample_for_review(
@@ -148,46 +134,60 @@ def sample_for_review(
     (same columns as all_events: event_id, replay_id, start/end time, frame, player).
     """
     sheet = label_dir / f"{stream}.csv"
-    existing = pd.read_csv(sheet, dtype=str) if sheet.exists() else pd.DataFrame(columns=COLUMNS)
-    new = all_events(stream, interim) if candidates is None else candidates
-    new = new[~new["event_id"].isin(existing["event_id"])]
-    new = new.sample(n=min(n, len(new)), random_state=seed)
+    existing = _read_sheet(sheet)
+    events = all_events(stream, interim) if candidates is None else candidates
+    new = _sample_new(events, existing, n, seed)
 
     png_dir = png_dir / stream
     png_dir.mkdir(parents=True, exist_ok=True)
     label_dir.mkdir(parents=True, exist_ok=True)
-    spf = seconds_per_frame(manifest)
+    rate = seconds_per_frame(manifest)
     rows = []
     for replay_id, group in new.groupby("replay_id"):
         frames, players, events = load_replay(str(replay_id), interim)
-        sec = spf.get(str(replay_id), 1 / VIEWER_FPS)
-        for _, ev in group.iterrows():
-            png = png_dir / f"{ev['event_id'].replace(':', '_')}.png"
-            fig = plot_event(frames, players, events, ev)
-            fig.savefig(png, dpi=80)
-            plt.close(fig)
-            start = float(ev["start_time"])
-            watch_from = viewer_time(max(0, ev["start_frame"] - LEAD / sec), sec)
-            team = dict(zip(players["player"], players["team"], strict=True)).get(ev["player"])
-            car = TEAM_COLOR.get(team, "") if team is not None else ""
-            link = REPLAY_URL.format(replay_id)
-            rows.append(
-                [
-                    ev["event_id"],
-                    replay_id,
-                    start,
-                    ev["end_time"],
-                    watch_from,
-                    car,
-                    link,
-                    png.as_posix(),
-                    "",
-                ]
-            )
+        sec_per_frame = rate.get(str(replay_id), 1 / FPS)
+        for _, event in group.iterrows():
+            png = png_dir / f"{event['event_id'].replace(':', '_')}.png"
+            _save_figure(plot_event(frames, players, events, event), png)
+            rows.append(_sheet_row(event, players, png, sec_per_frame))
+    _write_sheet(sheet, existing, rows)
+    return sheet
 
+
+def _read_sheet(sheet: Path) -> pd.DataFrame:
+    return pd.read_csv(sheet, dtype=str) if sheet.exists() else pd.DataFrame(columns=COLUMNS)
+
+
+def _sample_new(events: pd.DataFrame, existing: pd.DataFrame, n: int, seed: int) -> pd.DataFrame:
+    """Up to n random events that are not on the sheet yet."""
+    new = events[~events["event_id"].isin(existing["event_id"])]
+    return new.sample(n=min(n, len(new)), random_state=seed)
+
+
+def _save_figure(fig: Figure, png: Path) -> None:
+    fig.savefig(png, dpi=80)
+    plt.close(fig)
+
+
+def _sheet_row(event: pd.Series, players: pd.DataFrame, png: Path, sec_per_frame: float) -> dict:
+    watch_from = max(0, event["start_frame"] - LEAD / sec_per_frame)
+    team = players.set_index("player")["team"].get(event["player"], -1)
+    return {
+        "event_id": event["event_id"],
+        "replay_id": event["replay_id"],
+        "start_time": float(event["start_time"]),
+        "end_time": event["end_time"],
+        "watch_from": viewer_time(watch_from, sec_per_frame),
+        "car": TEAM_COLOR.get(team, ""),
+        "link": REPLAY_URL.format(event["replay_id"]),
+        "png": png.as_posix(),
+        "verdict": "",
+    }
+
+
+def _write_sheet(sheet: Path, existing: pd.DataFrame, rows: list[dict]) -> None:
     out = pd.concat([existing, pd.DataFrame(rows, columns=COLUMNS)], ignore_index=True)
     out.to_csv(sheet, index=False, lineterminator="\n")
-    return sheet
 
 
 def score(sheet: Path) -> tuple[int, int]:
