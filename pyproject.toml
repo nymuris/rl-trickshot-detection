@@ -11,6 +11,7 @@ dependencies = [
     "numpy>=2.0",
     "subtr-actor-py>=1.5.1",
     "matplotlib>=3.9",
+    "scikit-learn>=1.5",
 ]
 
 [project.scripts]
@@ -60,6 +61,6 @@ warn_unused_ignores = true
 warn_redundant_casts = true
 
 [[tool.mypy.overrides]]
-# Rust extension without type stubs
-module = ["subtr_actor", "subtr_actor.*"]
+# no type stubs
+module = ["subtr_actor", "subtr_actor.*", "sklearn.*", "joblib"]
 ignore_missing_imports = true

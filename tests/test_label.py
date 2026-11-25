@@ -23,6 +23,7 @@ def touches(*times):
             "start_time": list(times),
             "end_time": list(times),
             "start_frame": [t * 30 for t in times],
+            "id": [f"touch:{t * 30:.0f}:0" for t in times],
         }
     )
 
@@ -36,6 +37,7 @@ def test_upside_down_on_ceiling_then_touch_is_a_ceiling_shot():
     assert hits.loc[0, "start_time"] == 1.0  # first frame off the ceiling
     assert hits.loc[0, "end_time"] == 1.5
     assert hits.loc[0, "id"] == "ceiling_rule:30:0"  # frame 30, slot 0
+    assert hits.loc[0, "touch"] == "touch:45:0"
 
 
 def test_roof_against_ceiling_does_not_count():

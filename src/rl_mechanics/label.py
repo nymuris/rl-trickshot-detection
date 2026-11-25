@@ -21,7 +21,7 @@ UPSIDE_DOWN = 2.5  # rad: |roll| above this = wheels up (roll is pi on the ceili
 MIN_RIDE = 0.1  # s on the ceiling: shorter is a brush, not a ride
 GROUND_Z = 40  # uu: car centre this low = on the ground (17 when resting)
 FPS = 30  # frame table rows per second; also the estimate for start_frame
-COLUMNS = ["id", "stream", "player", "start_time", "end_time", "start_frame"]
+COLUMNS = ["id", "stream", "player", "start_time", "end_time", "start_frame", "touch"]
 # Octane hitbox in the car's frame, from the car's centre: the wheels' footprint
 FOOTPRINT_FORWARD = (-45, 73)  # uu
 FOOTPRINT_LEFT = 42  # uu
@@ -55,23 +55,27 @@ def ceiling_rule(frames: pd.DataFrame, players: pd.DataFrame, events: pd.DataFra
                 h = hit.iloc[0]
                 frame = h["start_frame"] - (h["start_time"] - t) * FPS
                 rule_id = f"ceiling_rule:{round(frame)}:{slot}"
-                rows.append([rule_id, "ceiling_rule", player, t, h["start_time"], frame])
+                rows.append([rule_id, "ceiling_rule", player, t, h["start_time"], frame, h["id"]])
     out = pd.DataFrame(rows, columns=COLUMNS)
     # bouncing on the ceiling gives several exits before one touch: keep the last
     return out.drop_duplicates(["player", "end_time"], keep="last").reset_index(drop=True)
 
 
-def flip_reset_rule(touches: pd.DataFrame) -> pd.DataFrame:
-    """Flip resets by our rule, from the touch table of `rlm touches`."""
+def wheel_touch(touches: pd.DataFrame) -> pd.Series:
+    """Touches in the air with the ball under the wheels."""
     lo, hi = FOOTPRINT_FORWARD
     m = FOOTPRINT_MARGIN
-    wheels = (
+    return (
         (touches["surface"] == "air")
         & (touches["ball_up"] < -BALL_BELOW)
         & touches["ball_forward"].between(lo - m, hi + m)
         & (touches["ball_left"].abs() < FOOTPRINT_LEFT + m)
     )
-    hits = touches[wheels].sort_values(["replay_id", "player", "time"])
+
+
+def flip_reset_rule(touches: pd.DataFrame) -> pd.DataFrame:
+    """Flip resets by our rule, from the touch table of `rlm touches`."""
+    hits = touches[wheel_touch(touches)].sort_values(["replay_id", "player", "time"])
     gap = hits.groupby(["replay_id", "player"])["time"].diff()
     hits = hits[~(gap < SAME_RESET)]
     rule_id = "flip_reset_rule:" + hits["event_id"].str.split("touch:").str[-1]
@@ -111,3 +115,13 @@ def missed_ceiling_shots(interim: Path = INTERIM_DIR) -> pd.DataFrame:
         miss.insert(0, "event_id", replay_id + ":" + miss["id"])
         parts.append(miss)
     return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=COLUMNS)
+
+
+def touch_labels(touches: pd.DataFrame, interim: Path = INTERIM_DIR) -> pd.DataFrame:
+    """Our rules as one yes/no per touch: ceiling_shot and flip_reset."""
+    shots = [
+        str(replay_id) + ":" + ceiling_rule(*load_replay(str(replay_id), interim))["touch"]
+        for replay_id in touches["replay_id"].unique()
+    ]
+    ceiling = touches["event_id"].isin(pd.concat(shots)) if shots else False
+    return pd.DataFrame({"ceiling_shot": ceiling, "flip_reset": wheel_touch(touches)})

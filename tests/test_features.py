@@ -69,6 +69,9 @@ def test_ball_under_the_wheels_of_an_upside_down_car():
     assert row["boost"] == pytest.approx(100)
     assert row["surface"] == "air"
     assert row["kind"] == "a|b"
+    assert row["car_z_m05"] == 1000  # frame 10
+    assert row["car_z_m10"] == 17  # frame -5, clipped to the first frame
+    assert row["car_z_p10"] == 1000  # past the end, clipped to the last frame
 
 
 def test_touch_by_a_player_not_on_the_roster_is_skipped():

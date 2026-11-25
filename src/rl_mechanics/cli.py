@@ -1,4 +1,4 @@
-"""Command line: `rlm fetch`, `review`, `missed`, `score`, `touches`. See `rlm <command> -h`."""
+"""Command line: `rlm fetch`, `review`, `missed`, `score`, `touches`, `train`."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from rl_mechanics.ingest import MANIFEST, RAW_DIR, Ballchasing, RateLimited
 from rl_mechanics.label import flip_reset_rule, missed_ceiling_shots
 from rl_mechanics.parse import INTERIM_DIR, _salt, num_frames, parse_replay, player_hash
 from rl_mechanics.review import LABEL_DIR, sample_for_review, score
+from rl_mechanics.train import train
 
 
 def manifest_row(rep: dict, salt: str) -> dict[str, Any]:
@@ -124,6 +125,13 @@ def touches(args: argparse.Namespace) -> None:
     print(f"{len(table)} touches from {table['replay_id'].nunique()} replays: {out}")
 
 
+def train_cmd(args: argparse.Namespace) -> None:
+    table = PROCESSED_DIR / "touches.parquet"
+    if not table.exists():
+        raise SystemExit("no touch table yet: run `rlm touches` first")
+    print(train(pd.read_parquet(table)))
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="rlm", description="Rocket League mechanics detection")
     sub = p.add_subparsers(dest="command", required=True)
@@ -157,6 +165,9 @@ def main(argv: list[str] | None = None) -> None:
 
     t = sub.add_parser("touches", help="one row per ball touch, from all parsed replays")
     t.set_defaults(func=touches)
+
+    tr = sub.add_parser("train", help="train and check one model per mechanic on the touch table")
+    tr.set_defaults(func=train_cmd)
 
     args = p.parse_args(argv)
     args.func(args)
