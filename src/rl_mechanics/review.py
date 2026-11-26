@@ -40,6 +40,8 @@ COLUMNS = [
     "png",
     "verdict",
 ]
+VERDICT = r"^(yes|no|y|n)(?![?\w/])"  # a verdict, not "nope", "n/a" or an unsure "y?"
+VERDICT_CODE = {"yes": "y", "y": "y", "no": "n", "n": "n"}
 
 
 def viewer_time(frame: float, sec_per_frame: float = 1 / FPS) -> str:
@@ -190,7 +192,22 @@ def _write_sheet(sheet: Path, existing: pd.DataFrame, rows: list[dict]) -> None:
     out.to_csv(sheet, index=False, lineterminator="\n")
 
 
+def read_verdicts(sheet: Path) -> pd.DataFrame:
+    """The sheet with one normalized `verdict` per row: y, n, or "" (blank or unclear).
+
+    Generated sheets have a `verdict` column; the hand-made blind sheets free-text
+    a `your_verdict`, e.g. "no frontal". Free text that does not start with yes or
+    no, or that questions itself ("y?"), is left as "", so a doubtful note never
+    counts as a verdict.
+    """
+    # only the text columns are forced: start_time/end_time must stay numeric
+    table = pd.read_csv(sheet, dtype={"verdict": str, "your_verdict": str, "note": str})
+    column = "verdict" if "verdict" in table else "your_verdict"
+    leading = table[column].fillna("").str.strip().str.lower().str.extract(VERDICT, expand=False)
+    return table.assign(verdict=leading.map(VERDICT_CODE).fillna(""))
+
+
 def score(sheet: Path) -> tuple[int, int]:
     """(real, reviewed): events marked y, and events marked y or n."""
-    verdict = pd.read_csv(sheet, dtype=str)["verdict"].fillna("").str.strip().str.lower()
+    verdict = read_verdicts(sheet)["verdict"]
     return int((verdict == "y").sum()), int(verdict.isin(["y", "n"]).sum())

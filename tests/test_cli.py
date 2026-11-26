@@ -97,3 +97,19 @@ def test_cli_fetch_stops_at_the_daily_limit(tmp_path, monkeypatch, capsys):
     assert "stopped: daily limit reached" in out
     assert "parsed 1 new replays, 0 failed" in out
     assert pd.read_csv(tmp_path / "manifest.csv")["replay_id"].tolist() == ["a"]
+
+
+def test_download_and_parse_does_not_parse_when_the_frame_count_fails(tmp_path, monkeypatch):
+    class FakeBC:
+        def download(self, rid, out_dir):
+            return tmp_path / f"{rid}.replay"
+
+    def broken_header(path):
+        raise KeyError("NumFrames")
+
+    parsed: list = []
+    monkeypatch.setattr(cli, "num_frames", broken_header)
+    monkeypatch.setattr(cli, "parse_replay", parsed.append)
+    row = cli.download_and_parse(FakeBC(), {"replay_id": "x", "status": "ok"})  # type: ignore[arg-type]
+    assert row["status"] == "failed"
+    assert parsed == []  # no parsed files, so the next fetch tries it again

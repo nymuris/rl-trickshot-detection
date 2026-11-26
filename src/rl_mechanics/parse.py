@@ -101,11 +101,13 @@ def _frame_table(values: np.ndarray, columns: list[str], n_players: int) -> pd.D
 
 
 def _player_table(roster: list[tuple[int, dict]], salt: str) -> pd.DataFrame:
+    """Players without a remote_id (bots, LAN) get unknown-<slot>, so they never collide."""
+    hashes = [player_hash(info.get("remote_id"), salt) for _, info in roster]
     return pd.DataFrame(
         {
             "slot": range(len(roster)),
             "team": [team for team, _ in roster],
-            "player": [player_hash(info.get("remote_id"), salt) for _, info in roster],
+            "player": [h if h != "unknown" else f"unknown-{i}" for i, h in enumerate(hashes)],
         }
     )
 

@@ -50,11 +50,13 @@ def wanted(row: dict, per_uploader: Counter, cap: int) -> bool:
 
 
 def download_and_parse(client: Ballchasing, row: dict) -> dict:
-    """The manifest row after trying the replay; a broken replay is marked failed."""
+    """The manifest row after trying the replay; a broken replay is marked failed.
+    Parsing goes last: its output marks the replay as done, so nothing may fail after it."""
     try:
         path = client.download(row["replay_id"], RAW_DIR)
+        frames = num_frames(path)
         parse_replay(path)
-        return row | {"frames": num_frames(path)}
+        return row | {"frames": frames}
     except RateLimited:
         raise
     except Exception as e:  # one broken replay must not stop a batch

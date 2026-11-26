@@ -92,3 +92,24 @@ def test_viewer_time():
     assert review.viewer_time(float("nan")) == ""
     # a replay whose 9791 frames the viewer shows over 340 s: a shot at frame 7546, seen at 4:22
     assert review.viewer_time(7546, 340 / 9791) == "4:22"
+
+
+def test_score_reads_generated_verdicts_and_ignores_question_marks(tmp_path):
+    sheet = tmp_path / "s.csv"
+    pd.DataFrame({"verdict": ["y", "n", "?", "", "Y "]}, dtype=str).to_csv(sheet, index=False)
+    assert review.score(sheet) == (2, 3)
+
+
+def test_score_does_not_take_a_questioned_verdict(tmp_path):
+    sheet = tmp_path / "s.csv"
+    pd.DataFrame(
+        {"your_verdict": ["y?", "n?", "yes", "no", "nope", "n/a", "y/n"]}, dtype=str
+    ).to_csv(sheet, index=False)
+    assert review.score(sheet) == (1, 2)
+
+
+def test_score_reads_free_text_blind_verdicts(tmp_path):
+    sheet = tmp_path / "blind.csv"
+    verdicts = ["yes", "yes, watched the wrong car", "no frontal", "i guess", "nope"]
+    pd.DataFrame({"your_verdict": verdicts}).to_csv(sheet, index=False)
+    assert review.score(sheet) == (2, 3)

@@ -85,7 +85,8 @@ def _state(frames: pd.DataFrame, slots: np.ndarray, at: np.ndarray) -> dict[str,
 def touch_table(frames: pd.DataFrame, players: pd.DataFrame, events: pd.DataFrame) -> pd.DataFrame:
     """One row per touch. `time` is the contact, a frame before the touch event.
     `air_time` counts walls and the ceiling as air; `ceiling_time` is since the
-    last ride on the ceiling, NaN if none."""
+    last ride on the ceiling, NaN if none; `since_last_touch` is since the same
+    player's previous touch, NaN for their first."""
     table = _contacts(events, players, frames["time"].to_numpy())
     if table.empty:
         return table
@@ -94,10 +95,19 @@ def touch_table(frames: pd.DataFrame, players: pd.DataFrame, events: pd.DataFram
     table.insert(2, "team", table["player"].map(by_player["team"]))
     slots = table["player"].map(by_player["slot"]).to_numpy()
     at = table.pop("i").to_numpy()
+    gap = _since_last_touch(table)
     table = table.assign(
-        **_state(frames, slots, at), **_history(frames, slots, at), **_window(frames, slots, at)
+        **_state(frames, slots, at),
+        **_history(frames, slots, at),
+        **_window(frames, slots, at),
+        since_last_touch=gap,
     )
     return _columns_last(table, tag_columns)
+
+
+def _since_last_touch(table: pd.DataFrame) -> pd.Series:
+    """Seconds since the same player's previous touch, NaN for their first."""
+    return table.sort_values("time").groupby("player")["time"].diff().reindex(table.index)
 
 
 def _history(frames: pd.DataFrame, slots: np.ndarray, at: np.ndarray) -> dict[str, list[float]]:
@@ -123,11 +133,15 @@ def _seconds_since(
 
 
 def _window(frames: pd.DataFrame, slots: np.ndarray, at: np.ndarray) -> dict[str, np.ndarray]:
-    """WINDOW_COLUMNS at each WINDOW offset from the contact, e.g. car_z_m10 1 s before."""
+    """WINDOW_COLUMNS at each WINDOW offset from the contact, e.g. car_z_m10 1 s before.
+    NaN where the offset falls outside the replay."""
     columns: dict[str, np.ndarray] = {}
     for name, step in WINDOW.items():
-        state = _state(frames, slots, np.clip(at + step, 0, len(frames) - 1))
-        columns |= {f"{column}_{name}": state[column] for column in WINDOW_COLUMNS}
+        rows = at + step
+        outside = (rows < 0) | (rows >= len(frames))
+        state = _state(frames, slots, np.clip(rows, 0, len(frames) - 1))
+        for column in WINDOW_COLUMNS:
+            columns[f"{column}_{name}"] = np.where(outside, np.nan, state[column].astype(float))
     return columns
 
 

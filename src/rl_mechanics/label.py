@@ -108,9 +108,14 @@ def wheel_touch(touches: pd.DataFrame) -> pd.Series:
     )
 
 
+def flip_reset_hits(touches: pd.DataFrame) -> pd.DataFrame:
+    """The wheel touches that are our rule's flip resets, one per contact."""
+    return first_touch_per_contact(touches[wheel_touch(touches)])
+
+
 def flip_reset_rule(touches: pd.DataFrame) -> pd.DataFrame:
     """Flip resets across the touch table of `rlm touches`, one per contact."""
-    hits = first_touch_per_contact(touches[wheel_touch(touches)])
+    hits = flip_reset_hits(touches)
     rule_id = "flip_reset_rule:" + frame_and_number(hits["event_id"])
     return pd.DataFrame(
         {
@@ -164,10 +169,18 @@ def missed_ceiling_shots(interim: Path = INTERIM_DIR) -> pd.DataFrame:
 
 
 def touch_labels(touches: pd.DataFrame, interim: Path = INTERIM_DIR) -> pd.DataFrame:
-    """Our rules as one yes/no per touch: ceiling_shot and flip_reset."""
+    """Our rules as one yes/no per touch: ceiling_shot and flip_reset.
+
+    A flip reset is one contact, so a touch in the same contact as an earlier hit
+    is not a reset of its own; the labels count the same events the rule does.
+    """
     shots = ceiling_shot_touches(touches["replay_id"].unique(), interim)
+    resets = set(flip_reset_hits(touches)["event_id"])
     return pd.DataFrame(
-        {"ceiling_shot": touches["event_id"].isin(shots), "flip_reset": wheel_touch(touches)}
+        {
+            "ceiling_shot": touches["event_id"].isin(shots),
+            "flip_reset": touches["event_id"].isin(resets),
+        }
     )
 
 

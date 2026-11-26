@@ -5,7 +5,13 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from rl_mechanics.label import ceiling_rule, flip_reset_rule, unmatched
+from rl_mechanics.label import (
+    ceiling_rule,
+    flip_reset_hits,
+    flip_reset_rule,
+    touch_labels,
+    unmatched,
+)
 
 PLAYERS = pd.DataFrame({"slot": [0], "team": [0], "player": ["aaa"]})
 
@@ -117,3 +123,28 @@ def test_nose_hit_wall_touch_and_ball_beside_the_car_are_not_flip_resets():
 def test_touches_in_one_contact_give_one_flip_reset():
     rows = [(10.0, -100, 20, 0, "air"), (10.1, -100, 20, 0, "air"), (12.0, -100, 20, 0, "air")]
     assert flip_reset_rule(wheel_touches(rows))["start_time"].tolist() == [10.0, 12.0]
+
+
+def test_flip_reset_hits_drop_the_rest_of_one_contact():
+    rows = [(10.0, -100, 20, 0, "air"), (10.1, -100, 20, 0, "air"), (12.0, -100, 20, 0, "air")]
+    assert flip_reset_hits(wheel_touches(rows))["time"].tolist() == [10.0, 12.0]
+
+
+def test_touch_labels_count_one_flip_reset_per_contact(tmp_path):
+    frames = pd.DataFrame({"time": np.arange(30) / 30, "p0_position_z": 17.0, "p0_rotation_x": 0.0})
+    players = pd.DataFrame({"slot": [0], "team": [0], "player": ["aaa"]})
+    events = pd.DataFrame(
+        {
+            "id": pd.Series(dtype="string"),
+            "stream": pd.Series(dtype="string"),
+            "player": pd.Series(dtype="string"),
+            "start_time": pd.Series(dtype="float64"),
+            "start_frame": pd.Series(dtype="int64"),
+        }
+    )
+    for name, frame in (("frames", frames), ("players", players), ("events", events)):
+        frame.to_parquet(tmp_path / f"r1.{name}.parquet", index=False)
+    rows = [(10.0, -100, 20, 0, "air"), (10.1, -100, 20, 0, "air"), (12.0, -100, 20, 0, "air")]
+    labels = touch_labels(wheel_touches(rows), tmp_path)
+    assert labels["flip_reset"].tolist() == [True, False, True]
+    assert not labels["ceiling_shot"].any()

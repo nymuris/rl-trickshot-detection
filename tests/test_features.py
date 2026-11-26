@@ -71,8 +71,16 @@ def test_ball_under_the_wheels_of_an_upside_down_car():
     assert row["surface"] == "air"
     assert row["kind"] == "a|b"
     assert row["car_z_m05"] == 1000  # frame 10
-    assert row["car_z_m10"] == 17  # frame -5, clipped to the first frame
-    assert row["car_z_p10"] == 1000  # past the end, clipped to the last frame
+    assert np.isnan(row["car_z_m10"])  # frame -5, before the replay starts
+    assert np.isnan(row["car_z_p10"])  # past the end
+
+
+def test_since_last_touch_counts_from_the_players_previous_touch():
+    events = pd.concat([touch(5.5), touch(5.7)], ignore_index=True)
+    events["id"] = ["touch:1:0", "touch:2:0"]
+    table = touch_table(frames(np.full(30, 17.0), 0.0, 110.0), PLAYERS, events)
+    assert table["since_last_touch"].isna().tolist() == [True, False]
+    assert table["since_last_touch"].iloc[1] == pytest.approx(0.2, abs=1e-3)
 
 
 def test_touch_by_a_player_not_on_the_roster_is_skipped():
