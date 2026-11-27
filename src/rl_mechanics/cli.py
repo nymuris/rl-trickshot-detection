@@ -1,4 +1,4 @@
-"""Command line: `rlm fetch`, `review`, `missed`, `score`, `touches`, `train`."""
+"""Command line: `rlm fetch`, `review`, `missed`, `score`, `touches`, `train`, `detect`."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from collections import Counter
 
 import pandas as pd
 
+from rl_mechanics.detect import detect
 from rl_mechanics.features import TOUCH_TABLE, touch_tables
 from rl_mechanics.ingest import (
     MANIFEST,
@@ -127,6 +128,10 @@ def cmd_train(args: argparse.Namespace) -> None:
     print(train(pd.read_parquet(TOUCH_TABLE)))
 
 
+def cmd_detect(args: argparse.Namespace) -> None:
+    print(detect(args.replay))
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="rlm", description="Rocket League mechanics detection")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -163,6 +168,10 @@ def main(argv: list[str] | None = None) -> None:
 
     train_ = commands.add_parser("train", help="train and check one model per mechanic")
     train_.set_defaults(func=cmd_train)
+
+    detect_ = commands.add_parser("detect", help="ceiling shots and flip resets in one replay")
+    detect_.add_argument("replay", help="a .replay file or a ballchasing replay id")
+    detect_.set_defaults(func=cmd_detect)
 
     args = parser.parse_args(argv)
     args.func(args)
