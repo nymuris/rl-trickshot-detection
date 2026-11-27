@@ -1,4 +1,4 @@
-"""Command line: `rlm fetch`, `review`, `missed`, `score`, `touches`, `train`, `detect`."""
+"""Command line for the whole pipeline: fetch, touches, train, detect, export, and reviews."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from collections import Counter
 import pandas as pd
 
 from rl_mechanics.detect import detect
+from rl_mechanics.export import export
 from rl_mechanics.features import TOUCH_TABLE, touch_tables
 from rl_mechanics.ingest import (
     MANIFEST,
@@ -132,6 +133,14 @@ def cmd_detect(args: argparse.Namespace) -> None:
     print(detect(args.replay))
 
 
+def cmd_export(args: argparse.Namespace) -> None:
+    if not TOUCH_TABLE.exists():
+        raise SystemExit("no touch table yet: run `rlm touches` first")
+    path = export(pd.read_parquet(TOUCH_TABLE))
+    table = pd.read_parquet(path)
+    print(f"{len(table)} touches from {table['replay_id'].nunique()} replays: {path}")
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="rlm", description="Rocket League mechanics detection")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -172,6 +181,9 @@ def main(argv: list[str] | None = None) -> None:
     detect_ = commands.add_parser("detect", help="ceiling shots and flip resets in one replay")
     detect_.add_argument("replay", help="a .replay file or a ballchasing replay id")
     detect_.set_defaults(func=cmd_detect)
+
+    export_ = commands.add_parser("export", help="the dataset as one versioned Parquet file")
+    export_.set_defaults(func=cmd_export)
 
     args = parser.parse_args(argv)
     args.func(args)

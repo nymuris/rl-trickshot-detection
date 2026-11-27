@@ -62,5 +62,5 @@ warn_redundant_casts = true
 
 [[tool.mypy.overrides]]
 # no type stubs
-module = ["subtr_actor", "subtr_actor.*", "sklearn.*", "joblib"]
+module = ["subtr_actor", "subtr_actor.*", "sklearn.*", "joblib", "pyarrow", "pyarrow.*"]
 ignore_missing_imports = true
