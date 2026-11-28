@@ -53,6 +53,7 @@ def test_cli_fetch_skips_parsed_and_survives_broken_replays(tmp_path, monkeypatc
     out = capsys.readouterr().out
     assert "skip bad: ValueError" in out
     assert "parsed 4 new replays, 1 failed" in out
+    assert "skipped 1 already parsed, 1 uploader has enough" in out
     assert "[4/4] b" in out
     assert "bulk3" not in out  # third replay of the same uploader
     assert " c\n" not in out

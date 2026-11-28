@@ -24,7 +24,9 @@ from rl_mechanics.parse import INTERIM_DIR, num_frames, parse_replay, player_sal
 from rl_mechanics.review import LABEL_DIR, sample_for_review, score
 from rl_mechanics.train import train
 
-SPARE_LISTINGS = 20  # listings per wanted replay: most are skipped (parsed, uploader cap)
+# listings to page through at most; a few bulk uploaders fill most of the listing, so
+# new replays can be 1000+ listings deep. 200 per call: well under the 500 calls/hour limit
+MAX_LISTINGS = 20_000
 REVIEW_HINT = "open each link, jump to watch_from, follow that car, set verdict to y or n"
 
 
@@ -44,11 +46,15 @@ def uploader_counts(manifest: pd.DataFrame) -> Counter:
     return Counter(manifest.loc[manifest["status"] == "ok", "uploader"].dropna())
 
 
-def wanted(row: dict, per_uploader: Counter, cap: int) -> bool:
-    """Not parsed yet, and its uploader has fewer than `cap` replays, so one
-    person uploading in bulk does not become most of the dataset."""
-    already_parsed = (INTERIM_DIR / f"{row['replay_id']}.events.parquet").exists()
-    return not already_parsed and per_uploader[row["uploader"]] < cap
+def skip_reason(row: dict, per_uploader: Counter, cap: int) -> str | None:
+    """Why the replay is not fetched, or None if it is wanted. An uploader with `cap`
+    replays already is skipped, so one person uploading in bulk does not become most
+    of the dataset."""
+    if (INTERIM_DIR / f"{row['replay_id']}.events.parquet").exists():
+        return "already parsed"
+    if per_uploader[row["uploader"]] >= cap:
+        return "uploader has enough"
+    return None
 
 
 def download_and_parse(client: Ballchasing, row: dict) -> dict:
@@ -73,12 +79,15 @@ def cmd_fetch(args: argparse.Namespace) -> None:
     manifest = read_manifest(MANIFEST)
     per_uploader = uploader_counts(manifest)
     done = failed = 0
+    skipped: Counter = Counter()
     try:
-        for listing in client.list_replays(limit=args.n * SPARE_LISTINGS, **listing_filters(args)):
+        for listing in client.list_replays(limit=MAX_LISTINGS, **listing_filters(args)):
             if done >= args.n:
                 break
             row = manifest_row(listing, salt)
-            if not wanted(row, per_uploader, args.per_uploader):
+            reason = skip_reason(row, per_uploader, args.per_uploader)
+            if reason:
+                skipped[reason] += 1
                 continue
             row = download_and_parse(client, row)
             if row["status"] == "ok":
@@ -92,6 +101,8 @@ def cmd_fetch(args: argparse.Namespace) -> None:
     except RateLimited as e:
         print(f"stopped: {e}")
     print(f"parsed {done} new replays, {failed} failed")
+    if skipped:
+        print("skipped " + ", ".join(f"{n} {why}" for why, n in skipped.items()))
 
 
 def cmd_review(args: argparse.Namespace) -> None:
