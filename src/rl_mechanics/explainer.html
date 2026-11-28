@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Finding trick shots in Rocket League replays</title>
+<style>
+:root{--ink:#1a1a1a;--soft:#666;--line:#e3e3e3;--bg:#fff;--tint:#f7f7f5;--blue:#257de0;--orange:#e0601f}
+@media(prefers-color-scheme:dark){:root{--ink:#e8e8e8;--soft:#9a9a9a;--line:#333;--bg:#161616;--tint:#1e1e1e;--blue:#4a97ee;--orange:#ec7438}}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:760px;margin:0 auto;padding:40px max(16px,4vw) 64px}
+h1{font-size:34px;line-height:1.15;letter-spacing:-.01em;margin:0 0 10px}
+h2{font-size:22px;margin:0 0 6px}
+section{border-top:1px solid var(--line);margin-top:44px;padding-top:28px}
+h3{font-size:17px;margin:20px 0 4px}
+p{margin:8px 0}
+.soft{color:var(--soft)}
+button{font:inherit;font-size:15px;padding:6px 14px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);cursor:pointer}
+button:hover{border-color:var(--soft)}
+.toggle{display:inline-flex}
+.toggle button{border-radius:0}
+.toggle button:first-child{border-radius:6px 0 0 6px}
+.toggle button:last-child{border-radius:0 6px 6px 0;margin-left:-1px}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0}
+.arena{position:relative;height:clamp(240px,42vw,360px);background:var(--tint);border-radius:8px}
+.arena svg{position:absolute;inset:0;width:100%;height:100%}
+input[type=range]{flex:1;min-width:160px}
+ul.checks{list-style:none;padding:0;margin:8px 0}
+.check{color:var(--soft)}
+.check::before{content:"\2610\00a0\00a0"}
+.check.on{color:var(--ink)}
+.check.on::before{content:"\2611\00a0\00a0"}
+.figs{display:flex;gap:32px;flex-wrap:wrap;margin:8px 0 16px}
+.figs b{display:block;font-size:32px;line-height:1.2;font-variant-numeric:tabular-nums}
+.figs span{color:var(--soft);font-size:15px}
+.row{margin:10px 0}
+.dots{display:flex;flex-wrap:wrap;gap:2px;margin-top:4px}
+.dots i{width:7px;height:7px;border-radius:50%}
+.d1{background:var(--blue)}.d2{background:var(--orange)}.d3{border:1px solid var(--soft)}
+.bar{display:grid;grid-template-columns:9em minmax(0,1fr) 4.5em;gap:10px;align-items:center;margin:6px 0;font-size:15px}
+.bar div{height:14px;background:var(--tint);border-radius:3px;overflow:hidden}
+.bar div i{display:block;height:100%;border-radius:3px}
+.bar span:last-child{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.score{display:inline-block;width:160px;height:10px;background:var(--tint);border-radius:5px;overflow:hidden;vertical-align:middle;margin:0 8px}
+.score i{display:block;height:100%;background:var(--blue)}
+.caption{font-size:14px;color:var(--soft);margin-top:6px}
+</style>
+</head>
+<body>
+<main>
+<h1>Finding trick shots in Rocket League replays</h1>
+<p class="soft">A program looks at every touch of the ball in <span id="nreplays"></span> high-ranked games and marks the ceiling shots and flip resets. This page shows how, with the real data.</p>
+
+<section>
+<h2>A real example</h2>
+<div class="controls"><div class="toggle" role="group" aria-label="Example">
+  <button id="ex-ceiling_shot" aria-pressed="true">Ceiling shot</button>
+  <button id="ex-flip_reset" aria-pressed="false">Flip reset</button>
+</div></div>
+<div class="arena"><svg id="arena" role="img" aria-label="Side view of the car and ball"></svg></div>
+<div class="controls">
+  <button id="play">Replay</button>
+  <input id="scrub" type="range" min="0" max="100" value="0" aria-label="Time in the clip">
+</div>
+<p class="caption">Side view of a real replay: the blue car, the ball, and the paths both took.</p>
+</section>
+
+<section>
+<h2>Two ways to decide</h2>
+<p><b>A rule</b> is a checklist written by hand. If every box is ticked, it is a yes:</p>
+<ul class="checks" id="rulechecks"></ul>
+<p><b>A model</b> learns its own pattern from <span id="ntouches"></span> touches marked yes or no, and gives each touch a score from 0 to 1. For this one: <span class="score"><i id="meter"></i></span><span id="meterval"></span></p>
+
+</section>
+
+<section>
+<h2>Where should the model say yes?</h2>
+<p class="soft">Above the chosen score a touch counts as a yes. Strict means fewer mistakes but more missed. Scored only on games the model never saw.</p>
+<div class="controls">
+  <div class="toggle" role="group" aria-label="Mechanic">
+  <button id="m-ceiling_shot" aria-pressed="true">Ceiling shots</button>
+  <button id="m-flip_reset" aria-pressed="false">Flip resets</button>
+  </div>
+  <input id="thr" type="range" min="5" max="95" value="13" aria-label="Score needed for yes">
+</div>
+<div class="figs">
+  <div><b id="prec"></b><span>of its yeses are right</span></div>
+  <div><b id="rec"></b><span>of the real ones found</span></div>
+  <div><b id="thrval"></b><span>score needed</span></div>
+</div>
+<div id="dotrows"></div>
+<p class="caption" id="dotnote"></p>
+
+</section>
+
+<section>
+<h2>Checked by hand</h2>
+<p class="soft">Share of events that turned out real when watched.</p>
+<div id="reviewed"></div>
+
+</section>
+
+<section>
+<h2>Two things that can fool you</h2>
+<p><b>Peeking at the answers.</b> The flip-reset answer comes from where the ball sits under the car. A model shown those exact numbers just copies the answer:</p>
+<div id="leak"></div>
+<p><b>Saying yes to everything.</b> Almost every checked ceiling shot was real, so always answering yes scores best. These checks can't rank the model yet:</p>
+<div id="always"></div>
+</section>
+
+<section>
+<h2>Next</h2>
+<p class="soft">20 touches where the model and the rule disagree are being watched without knowing who said yes. That shows whether the model sees something the rule misses.</p>
+</section>
+</main>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+{
+const D = JSON.parse(document.getElementById("data").textContent);
+const $ = id => document.getElementById(id);
+const pct = x => Math.round(x * 100) + "%";
+const CHECKS = {
+  ceiling_shot: [["ride", "Car rides the ceiling on its wheels"], ["touch", "Hits the ball before landing"]],
+  flip_reset: [["air", "Car is in the air"], ["touch", "Ball under all four wheels"]],
+};
+const SCORE = { ceiling_shot: 0.99, flip_reset: 0.8 };
+let ex = "ceiling_shot", frame = 0, playing = false, last = 0;
+const svg = $("arena");
+
+function done(i) {
+  const e = D.examples[ex], seen = new Set();
+  for (let k = 0; k <= i; k++) {
+    if (ex === "ceiling_shot" && e.car[k][1] > 1990 && e.up[k] < -0.8) seen.add("ride");
+    if (ex === "flip_reset" && e.car[k][1] > 40) seen.add("air");
+    if (e.t[k] >= 0) seen.add("touch");
+  }
+  return seen;
+}
+
+function chips(el, seen) {
+  el.innerHTML = CHECKS[ex].map(([k, text]) => `<li class="check${seen.has(k) ? " on" : ""}">${text}</li>`).join("");
+}
+
+function draw() {
+  const W = svg.clientWidth, H = svg.clientHeight, e = D.examples[ex];
+  const hs = e.car.concat(e.ball).map(p => p[0]), hmax = Math.max(...hs) + 300;
+  const pad = 24, top = 30, s = Math.min((W - 2 * pad) / (hmax + 200), (H - top - 20) / 2100);
+  const X = h => pad + (h + 100) * s + (W - 2 * pad - (hmax + 200) * s) / 2, Y = z => H - 20 - z * s;
+  const i = frame, c = e.car[i], b = e.ball[i];
+  const trail = pts => pts.slice(0, i + 1).map((p, k) => (k ? "L" : "M") + X(p[0]).toFixed(1) + " " + Y(p[1]).toFixed(1)).join("");
+  const L = 118 * s * 1.6, T = 36 * s * 1.6, r = Math.max(9 * 1.6 * s * 2, 4), wheel = e.roof[i] > 0 ? T / 2 + r * .6 : -T / 2 - r * .6;
+  const touchAt = e.t.findIndex(t => t >= 0);
+  svg.innerHTML = `
+    <line x1="0" x2="${W}" y1="${Y(2044)}" y2="${Y(2044)}" stroke="var(--soft)" stroke-dasharray="5 5"/>
+    <text x="${pad}" y="${Y(2044) - 8}" fill="var(--soft)" font-size="13">ceiling</text>
+    <line x1="0" x2="${W}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--soft)"/>
+    <text x="${pad}" y="${Y(0) - 8}" fill="var(--soft)" font-size="13">ground</text>
+    <path d="${trail(e.ball)}" fill="none" stroke="var(--soft)" stroke-opacity=".5" stroke-width="2"/>
+    <path d="${trail(e.car)}" fill="none" stroke="var(--blue)" stroke-opacity=".5" stroke-width="2"/>
+    ${i >= touchAt ? `<circle cx="${X(e.car[touchAt][0])}" cy="${Y(e.car[touchAt][1])}" r="16" fill="none" stroke="var(--ink)" stroke-width="1.5"/>` : ""}
+    <circle cx="${X(b[0])}" cy="${Y(b[1])}" r="${92 * s * 1.6}" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/>
+    <g transform="translate(${X(c[0])} ${Y(c[1])}) rotate(${-e.angle[i]})">
+      <rect x="${-L / 2}" y="${-T / 2}" width="${L}" height="${T}" rx="${T / 3}" fill="var(--blue)"/>
+      <circle cx="${-L * .3}" cy="${wheel}" r="${r}" fill="var(--ink)"/>
+      <circle cx="${L * .3}" cy="${wheel}" r="${r}" fill="var(--ink)"/>
+    </g>
+    <text x="${W - pad}" y="${top}" fill="var(--soft)" font-size="13" text-anchor="end">${e.t[i] < 0 ? (-e.t[i]).toFixed(1) + " s before the touch" : e.t[i] === 0 || i === touchAt ? "touch" : "+" + e.t[i].toFixed(1) + " s"}</text>`;
+  $("scrub").value = Math.round(i / (e.t.length - 1) * 100);
+  const seen = done(i);
+  chips($("rulechecks"), seen);
+  const shown = seen.has("touch") ? SCORE[ex] : 0;
+  $("meter").style.width = pct(shown);
+  $("meterval").textContent = seen.has("touch") ? shown.toFixed(2) : "–";
+}
+
+function tick(now) {
+  if (!playing) return;
+  if (now - last >= 1000 / 30) {
+    last = now;
+    frame++;
+    if (frame >= D.examples[ex].t.length) { frame = D.examples[ex].t.length - 1; playing = false; }
+    draw();
+  }
+  requestAnimationFrame(tick);
+}
+function play() {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) { frame = D.examples[ex].t.length - 1; draw(); return; }
+  frame = 0; playing = true; requestAnimationFrame(tick);
+}
+function pick(name) {
+  ex = name;
+  for (const k in D.examples) $("ex-" + k).setAttribute("aria-pressed", k === ex);
+  play();
+}
+for (const k in D.examples) $("ex-" + k).onclick = () => pick(k);
+$("play").onclick = play;
+$("scrub").oninput = ev => { playing = false; frame = Math.round(ev.target.value / 100 * (D.examples[ex].t.length - 1)); draw(); };
+const ro = new ResizeObserver(draw); ro.observe(svg);
+
+let mech = "ceiling_shot";
+function slider() {
+  const m = D.models[mech], t = $("thr").value / 100;
+  const k = m.thresholds.findIndex(x => Math.abs(x - t) < 1e-6);
+  const [found, wrong, missed] = m.found_false_missed[k];
+  $("prec").textContent = found + wrong ? pct(found / (found + wrong)) : "–";
+  $("rec").textContent = pct(found / (found + missed));
+  $("thrval").textContent = t.toFixed(2);
+  const most = Math.max(...m.found_false_missed.slice(4, 95).map(r => Math.max(r[0] + r[2], r[1])));
+  const per = Math.max(1, Math.ceil(most / 260));
+  const dots = (n, cls) => `<i class="${cls}"></i>`.repeat(Math.round(n / per));
+  const rows = [["Found", found, "d1", "real, said yes"], ["False alarms", wrong, "d2", "not real, said yes"], ["Missed", missed, "d3", "real, said no"]];
+  $("dotrows").innerHTML = rows.map(([name, n, cls, sub]) =>
+    `<div class="row"><b>${name}: ${n.toLocaleString()}</b> <span class="soft">(${sub})</span><div class="dots">${dots(n, cls)}</div></div>`).join("");
+  $("dotnote").textContent = `Each dot is ${per === 1 ? "one touch" : per + " touches"}. ${m.positives.toLocaleString()} of ${m.touches.toLocaleString()} touches are ${mech === "ceiling_shot" ? "ceiling shots" : "flip resets"}. The saved model uses ${m.saved.toFixed(2)}.`;
+}
+function pickMech(name) {
+  mech = name;
+  for (const k in D.models) $("m-" + k).setAttribute("aria-pressed", k === mech);
+  $("thr").value = Math.round(D.models[mech].saved * 100);
+  slider();
+}
+for (const k in D.models) $("m-" + k).onclick = () => pickMech(k);
+$("thr").oninput = slider;
+
+const bar = (label, value, max, color, text) =>
+  `<div class="bar"><span>${label}</span><div><i style="width:${value / max * 100}%;background:${color}"></i></div><span>${text}</span></div>`;
+const fr = D.models.flip_reset;
+$("leak").innerHTML = bar("with the answers", fr.ap_leaky, 1, "var(--orange)", fr.ap_leaky.toFixed(2)) +
+  bar("honest", fr.ap, 1, "var(--blue)", fr.ap.toFixed(2)) + `<p class="soft">Model quality as average precision; 1 is perfect.</p>`;
+const a = D.models.ceiling_shot.human;
+$("always").innerHTML = bar("always says yes", a.yes, a.events, "var(--soft)", `${a.yes} of ${a.events}`) +
+  bar("our rule", a.rule, a.events, "var(--blue)", `${a.rule} of ${a.events}`) +
+  bar("the model", a.model, a.events, "var(--blue)", `${a.model} of ${a.events}`);
+const R = D.reviewed, names = { ceiling_shot: "Ceiling shots", flip_reset: "Flip resets" };
+$("reviewed").innerHTML = Object.keys(R).map(m =>
+  `<h3>${names[m]}</h3>` +
+  bar("parser's detector", R[m].detector[0], R[m].detector[1], "var(--orange)", `${R[m].detector[0]} of ${R[m].detector[1]}`) +
+  bar("our rule", R[m].rule[0], R[m].rule[1], "var(--blue)", `${R[m].rule[0]} of ${R[m].rule[1]}`)).join("");
+
+$("nreplays").textContent = D.replays.toLocaleString();
+$("ntouches").textContent = D.models.ceiling_shot.touches.toLocaleString();
+pickMech("ceiling_shot");
+pick("ceiling_shot");
+}
+</script>
+</body>
+</html>

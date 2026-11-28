@@ -56,8 +56,8 @@ RULE_INPUTS = {
 SHEETS = {  # hand-checked review sheets per mechanic
     # the *_blind sheets re-review events already on these under the same ids, so
     # listing them would add nothing; `rlm score` reads them on their own
-    "ceiling_shot": ["ceiling_shot.csv", "ceiling_shot_missed.csv"],
-    "flip_reset": ["flip_reset.csv", "flip_reset_rule.csv"],
+    "ceiling_shot": ["ceiling_shot.csv", "ceiling_shot_missed.csv", "ceiling_shot_disagree.csv"],
+    "flip_reset": ["flip_reset.csv", "flip_reset_rule.csv", "flip_reset_disagree.csv"],
 }
 TEAM = {"blue": 0, "orange": 1}
 # notes that mean the verdict is not about the mechanic: a guess (flip_reset.csv)
@@ -164,25 +164,39 @@ def human_check(
     sheets: list[Path],
     threshold: float,
 ) -> str:
-    """Agreement with the human y/n verdicts, next to always saying yes. An event
-    is found if a touch by that team within it is; events without a touch are skipped."""
-    events = reviewed_events(sheets)
-    yes = no = model_ok = rule_ok = skipped = 0
-    for _, event in events.iterrows():
-        near = touches_during(touches, event)
-        if not near.any():
-            skipped += 1
-            continue
-        real = event["verdict"] == "y"
-        yes, no = yes + real, no + (not real)
-        model_ok += bool((scores[near] >= threshold).any()) == real
-        rule_ok += bool(rule[near].any()) == real
-    if not yes + no:
+    """Agreement with the human y/n verdicts, next to always saying yes."""
+    c = human_counts(touches, scores, rule, sheets, threshold)
+    if not c["events"]:
         return "none"
     return (
-        f"{yes + no} events ({yes} yes, {no} no, {skipped} without a touch skipped):"
-        f" model agrees on {model_ok}, rule on {rule_ok}, always-yes on {yes}"
+        f"{c['events']} events ({c['yes']} yes, {c['events'] - c['yes']} no,"
+        f" {c['skipped']} without a touch skipped):"
+        f" model agrees on {c['model']}, rule on {c['rule']}, always-yes on {c['yes']}"
     )
+
+
+def human_counts(
+    touches: pd.DataFrame,
+    scores: np.ndarray,
+    rule: pd.Series,
+    sheets: list[Path],
+    threshold: float,
+) -> dict[str, int]:
+    """Reviewed events, how many were real, and how many the model and the rule got
+    right. An event is found if a touch by that team within it is; events without a
+    touch are skipped."""
+    counts = dict.fromkeys(["events", "yes", "model", "rule", "skipped"], 0)
+    for _, event in reviewed_events(sheets).iterrows():
+        near = touches_during(touches, event)
+        if not near.any():
+            counts["skipped"] += 1
+            continue
+        real = event["verdict"] == "y"
+        counts["events"] += 1
+        counts["yes"] += real
+        counts["model"] += bool((scores[near] >= threshold).any()) == real
+        counts["rule"] += bool(rule[near].any()) == real
+    return counts
 
 
 def reviewed_events(sheets: list[Path]) -> pd.DataFrame:
@@ -241,3 +255,62 @@ def save_model(
     model: HistGradientBoostingClassifier, features: list[str], threshold: float, path: Path
 ) -> None:
     joblib.dump({"model": model, "features": features, "threshold": threshold}, path)
+
+
+def disagreements(
+    touches: pd.DataFrame, mechanic: str, per_side: int = 5, seed: int = 0
+) -> pd.DataFrame:
+    """Touches where the out-of-fold model and the rule disagree: up to `per_side`
+    the model calls the mechanic and the rule does not, and as many the other way.
+
+    Scores are out of fold, so the model never saw the replay it is judged on. A
+    model-only touch close to a rule hit by the same player is left out: it is the
+    same contact, not a disagreement about the mechanic. `rule` says which side the
+    rule took (keep it away from the reviewer).
+    """
+    y = touch_labels(touches)[mechanic]
+    scores = out_of_fold(feature_matrix(touches, feature_names(mechanic)), y, touches["replay_id"])
+    said_yes = scores >= best_threshold(y, scores)
+    model_only = said_yes & ~y.to_numpy() & ~near_rule_hit(touches, y)
+    rule_only = y.to_numpy() & ~said_yes
+    picked = pd.concat(
+        [
+            _sample(touches[model_only], per_side, seed).assign(rule="n"),
+            _sample(touches[rule_only], per_side, seed).assign(rule="y"),
+        ]
+    )
+    picked["model_score"] = pd.Series(scores, index=touches.index)[picked.index]
+    return _as_review_events(picked).sample(frac=1, random_state=seed)  # mix the two kinds
+
+
+def near_rule_hit(touches: pd.DataFrame, y: pd.Series, seconds: float = 1.0) -> np.ndarray:
+    """Per touch: a rule hit by the same player lies within `seconds`."""
+    near = np.zeros(len(touches), dtype=bool)
+    times = touches["time"].to_numpy()
+    for (replay_id, player), hits in touches[y].groupby(["replay_id", "player"])["time"]:
+        same_player = (
+            (touches["replay_id"] == replay_id) & (touches["player"] == player)
+        ).to_numpy()
+        for hit in hits:
+            near |= same_player & (np.abs(times - hit) <= seconds)
+    return near
+
+
+def _sample(touches: pd.DataFrame, n: int, seed: int) -> pd.DataFrame:
+    return touches.sample(n=min(n, len(touches)), random_state=seed)
+
+
+def _as_review_events(picked: pd.DataFrame) -> pd.DataFrame:
+    """The columns `sample_for_review` takes as candidates, plus the hidden key."""
+    return pd.DataFrame(
+        {
+            "event_id": picked["event_id"],
+            "replay_id": picked["replay_id"],
+            "player": picked["player"],
+            "start_time": picked["time"],
+            "end_time": picked["time"],
+            "start_frame": picked["frame"],
+            "rule": picked["rule"],
+            "model_score": picked["model_score"],
+        }
+    )

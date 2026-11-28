@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from pathlib import Path
 
 import pandas as pd
 
 from rl_mechanics.detect import detect
+from rl_mechanics.explainer import write_explainer
 from rl_mechanics.export import export
 from rl_mechanics.features import TOUCH_TABLE, touch_tables
+from rl_mechanics.figures import save_figures
 from rl_mechanics.ingest import (
     MANIFEST,
     RAW_DIR,
@@ -21,8 +24,8 @@ from rl_mechanics.ingest import (
 )
 from rl_mechanics.label import flip_reset_rule, missed_ceiling_shots
 from rl_mechanics.parse import INTERIM_DIR, num_frames, parse_replay, player_salt
-from rl_mechanics.review import LABEL_DIR, sample_for_review, score
-from rl_mechanics.train import train
+from rl_mechanics.review import LABEL_DIR, REVIEW_DIR, read_verdicts, sample_for_review, score
+from rl_mechanics.train import disagreements, train
 
 # listings to page through at most; a few bulk uploaders fill most of the listing, so
 # new replays can be 1000+ listings deep. 200 per call: well under the 500 calls/hour limit
@@ -125,6 +128,46 @@ def cmd_score(args: argparse.Namespace) -> None:
         raise SystemExit(f"no review sheet yet: run `rlm review {args.stream}` first")
     real, reviewed = score(sheet)
     print(f"{args.stream}: {real} of {reviewed} real")
+    key = disagreement_key(args.stream)
+    if key.exists():
+        print(who_was_right(read_verdicts(sheet), pd.read_csv(key)))
+
+
+def disagreement_key(stream: str) -> Path:
+    """Which side said yes on a disagreement sheet, kept out of labels/ while reviewing."""
+    return REVIEW_DIR / f"{stream}_key.csv"
+
+
+def who_was_right(verdicts: pd.DataFrame, key: pd.DataFrame) -> str:
+    """On reviewed disagreements: how often the model, and how often the rule, was right."""
+    reviewed = verdicts[verdicts["verdict"].isin(["y", "n"])].merge(key, on="event_id")
+    model_right = int((reviewed["verdict"] != reviewed["rule"]).sum())
+    return (
+        f"  where they disagree: model right on {model_right}, "
+        f"rule right on {len(reviewed) - model_right} of {len(reviewed)}"
+    )
+
+
+def cmd_disagree(args: argparse.Namespace) -> None:
+    if not TOUCH_TABLE.exists():
+        raise SystemExit("no touch table yet: run `rlm touches` first")
+    touches = pd.read_parquet(TOUCH_TABLE)
+    for mechanic in ("ceiling_shot", "flip_reset"):
+        stream = f"{mechanic}_disagree"
+        events = disagreements(touches, mechanic, per_side=args.per_side, seed=args.seed)
+        save_key(events[["event_id", "rule", "model_score"]], disagreement_key(stream))
+        sheet = sample_for_review(stream, n=len(events), candidates=events)
+        print(f"{len(events)} events where model and rule disagree: {sheet}")
+    print(REVIEW_HINT)
+    print("judge only the mechanic; the sheet does not say who said yes")
+
+
+def save_key(key: pd.DataFrame, path: Path) -> None:
+    """Add to the key file; events already in it keep their first key."""
+    if path.exists():
+        key = pd.concat([pd.read_csv(path), key]).drop_duplicates("event_id")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    key.to_csv(path, index=False, lineterminator="\n")
 
 
 def cmd_touches(args: argparse.Namespace) -> None:
@@ -150,6 +193,19 @@ def cmd_export(args: argparse.Namespace) -> None:
     path = export(pd.read_parquet(TOUCH_TABLE))
     table = pd.read_parquet(path)
     print(f"{len(table)} touches from {table['replay_id'].nunique()} replays: {path}")
+
+
+def cmd_figures(args: argparse.Namespace) -> None:
+    if not TOUCH_TABLE.exists():
+        raise SystemExit("no touch table yet: run `rlm touches` first")
+    for path in save_figures(pd.read_parquet(TOUCH_TABLE)):
+        print(path)
+
+
+def cmd_explainer(args: argparse.Namespace) -> None:
+    if not TOUCH_TABLE.exists():
+        raise SystemExit("no touch table yet: run `rlm touches` first")
+    print(write_explainer(pd.read_parquet(TOUCH_TABLE)))
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -195,6 +251,21 @@ def main(argv: list[str] | None = None) -> None:
 
     export_ = commands.add_parser("export", help="the dataset as one versioned Parquet file")
     export_.set_defaults(func=cmd_export)
+
+    disagree = commands.add_parser(
+        "disagree", help="blind review sheets of events where model and rule disagree"
+    )
+    disagree.add_argument("--per-side", type=int, default=5, help="per mechanic and side")
+    disagree.add_argument("--seed", type=int, default=0)
+    disagree.set_defaults(func=cmd_disagree)
+
+    figures = commands.add_parser("figures", help="the README's figures, in docs/figures/")
+    figures.set_defaults(func=cmd_figures)
+
+    explainer = commands.add_parser(
+        "explainer", help="an interactive page explaining the results, in docs/"
+    )
+    explainer.set_defaults(func=cmd_explainer)
 
     args = parser.parse_args(argv)
     args.func(args)

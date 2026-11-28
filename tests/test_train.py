@@ -148,3 +148,13 @@ def test_reviewed_events_count_one_contact_once_across_detectors(tmp_path):
     pd.DataFrame([common | {"event_id": "r:flip_reset:1422:0"}]).to_csv(detector, index=False)
     pd.DataFrame([common | {"event_id": "r:flip_reset_rule:1422:0"}]).to_csv(rule, index=False)
     assert len(reviewed_events([detector, rule])) == 1
+
+
+def test_near_rule_hit_marks_touches_of_the_same_player_close_to_a_hit():
+    from rl_mechanics.train import near_rule_hit
+
+    touches = pd.DataFrame(
+        {"replay_id": "r", "player": ["a", "a", "a", "b"], "time": [10.0, 10.5, 13.0, 10.2]}
+    )
+    y = pd.Series([True, False, False, False])
+    assert near_rule_hit(touches, y).tolist() == [True, True, False, False]

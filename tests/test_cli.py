@@ -114,3 +114,12 @@ def test_download_and_parse_does_not_parse_when_the_frame_count_fails(tmp_path, 
     row = cli.download_and_parse(FakeBC(), {"replay_id": "x", "status": "ok"})  # type: ignore[arg-type]
     assert row["status"] == "failed"
     assert parsed == []  # no parsed files, so the next fetch tries it again
+
+
+def test_who_was_right_counts_the_side_the_verdict_agrees_with():
+    verdicts = pd.DataFrame({"event_id": ["a", "b", "c", "d"], "verdict": ["y", "n", "y", ""]})
+    key = pd.DataFrame({"event_id": ["a", "b", "c", "d"], "rule": ["n", "n", "y", "n"]})
+    # a: model said yes and was right; b: rule right; c: rule right; d: not reviewed
+    assert cli.who_was_right(verdicts, key) == (
+        "  where they disagree: model right on 1, rule right on 2 of 3"
+    )
