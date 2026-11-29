@@ -2,6 +2,7 @@
 name = "rl-mechanics"
 version = "0.1.0"
 description = "Detect Rocket League mechanics in full replays"
+license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
     "requests>=2.32",
