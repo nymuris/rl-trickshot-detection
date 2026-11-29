@@ -1,11 +1,11 @@
-event_id,link,watch_from,car,your_verdict,first_try_wrong_time
-9fcd37a2-b6db-49a8-8810-4abece3dca54:flip_reset:7958:0,https://ballchasing.com/replay/9fcd37a2-b6db-49a8-8810-4abece3dca54,4:22,blue,"no, doesnt seem like it, frontal hits the car",
-c3d3a5f3-e580-404c-8a32-21aafa1d0826:flip_reset:7735:0,https://ballchasing.com/replay/c3d3a5f3-e580-404c-8a32-21aafa1d0826,4:14,blue,no,
-67f9b649-154b-462d-9664-4659949b3965:flip_reset:2261:0,https://ballchasing.com/replay/67f9b649-154b-462d-9664-4659949b3965,1:12,blue,yes,
-a9e7ffd1-63a4-48c3-88eb-480d7f2667d4:flip_reset:3721:0,https://ballchasing.com/replay/a9e7ffd1-63a4-48c3-88eb-480d7f2667d4,2:01,blue,i guess but doesnt seem that wanted,
-707ccf24-5fe2-476b-86d5-0384cfe87120:flip_reset:642:0,https://ballchasing.com/replay/707ccf24-5fe2-476b-86d5-0384cfe87120,0:18,blue,yes,
-ad666ac4-af45-43af-9008-69d0f69828c5:flip_reset:8444:0,https://ballchasing.com/replay/ad666ac4-af45-43af-9008-69d0f69828c5,4:38,blue,yes,
-dbb34a4d-75f7-4388-83d0-7a3d127168a3:flip_reset:6522:0,https://ballchasing.com/replay/dbb34a4d-75f7-4388-83d0-7a3d127168a3,3:34,blue,yes,
-348b1716-e52a-4f7c-aa9f-cde06368c5db:flip_reset:7173:0,https://ballchasing.com/replay/348b1716-e52a-4f7c-aa9f-cde06368c5db,3:56,orange,no frontal,
-c8cf907d-ff55-4699-b876-a26260f7646b:flip_reset:2463:0,https://ballchasing.com/replay/c8cf907d-ff55-4699-b876-a26260f7646b,1:19,blue,yes,
-c3d3a5f3-e580-404c-8a32-21aafa1d0826:flip_reset:10805:0,https://ballchasing.com/replay/c3d3a5f3-e580-404c-8a32-21aafa1d0826,5:57,orange,yes,
+event_id,link,watch_from,car,verdict,note
+9fcd37a2-b6db-49a8-8810-4abece3dca54:flip_reset:7958:0,https://ballchasing.com/replay/9fcd37a2-b6db-49a8-8810-4abece3dca54,4:22,blue,n,the ball hits the front of the car
+c3d3a5f3-e580-404c-8a32-21aafa1d0826:flip_reset:7735:0,https://ballchasing.com/replay/c3d3a5f3-e580-404c-8a32-21aafa1d0826,4:14,blue,n,
+67f9b649-154b-462d-9664-4659949b3965:flip_reset:2261:0,https://ballchasing.com/replay/67f9b649-154b-462d-9664-4659949b3965,1:12,blue,y,
+a9e7ffd1-63a4-48c3-88eb-480d7f2667d4:flip_reset:3721:0,https://ballchasing.com/replay/a9e7ffd1-63a4-48c3-88eb-480d7f2667d4,2:01,blue,?,"possibly a reset, but it looks unintentional"
+707ccf24-5fe2-476b-86d5-0384cfe87120:flip_reset:642:0,https://ballchasing.com/replay/707ccf24-5fe2-476b-86d5-0384cfe87120,0:18,blue,y,
+ad666ac4-af45-43af-9008-69d0f69828c5:flip_reset:8444:0,https://ballchasing.com/replay/ad666ac4-af45-43af-9008-69d0f69828c5,4:38,blue,y,
+dbb34a4d-75f7-4388-83d0-7a3d127168a3:flip_reset:6522:0,https://ballchasing.com/replay/dbb34a4d-75f7-4388-83d0-7a3d127168a3,3:34,blue,y,
+348b1716-e52a-4f7c-aa9f-cde06368c5db:flip_reset:7173:0,https://ballchasing.com/replay/348b1716-e52a-4f7c-aa9f-cde06368c5db,3:56,orange,n,the ball hits the front of the car
+c8cf907d-ff55-4699-b876-a26260f7646b:flip_reset:2463:0,https://ballchasing.com/replay/c8cf907d-ff55-4699-b876-a26260f7646b,1:19,blue,y,
+c3d3a5f3-e580-404c-8a32-21aafa1d0826:flip_reset:10805:0,https://ballchasing.com/replay/c3d3a5f3-e580-404c-8a32-21aafa1d0826,5:57,orange,y,

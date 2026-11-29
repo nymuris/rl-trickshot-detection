@@ -1,6 +1,6 @@
-# Dataset schema (version 1)
+# Dataset schema (version 2)
 
-`rl_mechanics_v1.parquet` has one row per ball touch — one player's contact with the ball —
+`rl_mechanics_v2.parquet` has one row per ball touch — one player's contact with the ball —
 from ranked-doubles replays on [ballchasing.com](https://ballchasing.com), with a yes/no
 label for two mechanics. Build it with `rlm fetch`, `rlm touches`, `rlm export`. Its metadata
 stores the dataset version, build date, subtr-actor version and this schema; raise the version
@@ -73,11 +73,11 @@ verdicts were reviewed, so borderline errors are loosely known.
 
 | Column | Meaning |
 |---|---|
-| `ceiling_shot` | the car rode the ceiling wheels-up for at least 0.1 s, then hit the ball after leaving it and before landing |
+| `ceiling_shot` | the car rode the ceiling wheels-up for at least 0.1 s, then hit the ball after leaving it and before landing. Every touch on the way down counts; a brief touch of the ceiling without a ride does not. Changed in version 2: version 1 counted only the first touch after leaving |
 | `flip_reset` | in the air, with the ball's centre more than 80 uu below the car and inside the wheel footprint (Octane hitbox plus 30 uu); touches less than 0.5 s after the same player's previous wheel touch belong to the same reset and are false |
 
 Both labels are computed from columns above, so a model fed everything partly learns the
-rules back: `ball_up`, `ball_forward` and `ball_left` reproduce `flip_reset` on 99.8% of
+rules back: `ball_up`, `ball_forward` and `ball_left` reproduce `flip_reset` on 99.4% of
 touches, and a ceiling shot is nearly "`ceiling_time` shorter than `air_time`". Leave the
 rule's inputs out to test anything beyond the rules — `rlm train` drops the ball offsets and
 `ceiling_time` but keeps `air_time`.

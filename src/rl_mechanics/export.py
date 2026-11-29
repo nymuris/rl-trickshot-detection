@@ -19,7 +19,7 @@ from rl_mechanics.ingest import read_manifest
 from rl_mechanics.label import touch_labels
 from rl_mechanics.parse import INTERIM_DIR
 
-VERSION = "1"  # raise when a column or a label definition changes
+VERSION = "2"  # raise when a column or a label definition changes
 DATASET = PROCESSED_DIR / f"rl_mechanics_v{VERSION}.parquet"
 # replay facts from the ballchasing listing; the uploader is left out (player data)
 REPLAY_COLUMNS = {

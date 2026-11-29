@@ -1,9 +1,10 @@
 """Our own rules for each mechanic. They are the label source: in the human
 reviews they beat subtr-actor's detectors.
 
-Ceiling shot: the car rides the ceiling on its wheels for a moment, then
-hits the ball after leaving it and before landing on the ground. Carrying
-the ball up first still counts.
+Ceiling shot: the car rides the ceiling on its wheels for at least MIN_RIDE,
+then hits the ball after leaving it and before landing on the ground. Every
+touch on the way down counts. Carrying the ball up first still counts; a brief
+touch of the ceiling without a ride does not.
 
 Flip reset: the car touches the ball with all four wheels while in the air.
 """
@@ -32,10 +33,12 @@ COLUMNS = ["id", "stream", "player", "start_time", "end_time", "start_frame", "t
 
 
 def ceiling_rule(frames: pd.DataFrame, players: pd.DataFrame, events: pd.DataFrame) -> pd.DataFrame:
-    """Ceiling shots in one replay: start = leaving the ceiling, end = the touch.
+    """Ceiling shots in one replay, one per touch on the way down: start = leaving
+    the ceiling, end = the touch.
 
-    `id` is ceiling_rule:<frame>:<slot>, like the parser's stream:frame:n event ids;
-    `touch` is the id of the touch event.
+    `id` is ceiling_rule:<frame>:<slot> for the first touch after leaving (like the
+    parser's stream:frame:n event ids), with :2, :3... for later ones; `touch` is
+    the id of the touch event.
     """
     touches = events[events["stream"] == "touch"]
     shots = []
@@ -43,9 +46,9 @@ def ceiling_rule(frames: pd.DataFrame, players: pd.DataFrame, events: pd.DataFra
         own_touches = touches[touches["player"] == player]
         landings = landing_times(frames, slot)
         for left in ceiling_exits(frames, slot):
-            touch = first_touch_between(own_touches, left, next_after(landings, left))
-            if touch is not None:
-                shots.append(ceiling_shot(player, slot, left, touch))
+            on_the_way_down = touches_between(own_touches, left, next_after(landings, left))
+            for nth, (_, touch) in enumerate(on_the_way_down.iterrows(), start=1):
+                shots.append(ceiling_shot(player, slot, left, touch, nth))
     return keep_last_exit_per_touch(pd.DataFrame(shots, columns=COLUMNS))
 
 
@@ -74,15 +77,16 @@ def next_after(times: pd.Series, t: float) -> float:
     return later.iloc[0] if len(later) else float("inf")
 
 
-def first_touch_between(touches: pd.DataFrame, start: float, end: float) -> pd.Series | None:
-    inside = touches["start_time"].between(start, end, inclusive="left")
-    return touches[inside].iloc[0] if inside.any() else None
+def touches_between(touches: pd.DataFrame, start: float, end: float) -> pd.DataFrame:
+    return touches[touches["start_time"].between(start, end, inclusive="left")]
 
 
-def ceiling_shot(player: str, slot: int, left: float, touch: pd.Series) -> dict:
+def ceiling_shot(player: str, slot: int, left: float, touch: pd.Series, nth: int = 1) -> dict:
+    """One touch on the way down; `nth` counts the touches since leaving the ceiling."""
     frame = touch["start_frame"] - (touch["start_time"] - left) * FPS
+    later = f":{nth}" if nth > 1 else ""
     return {
-        "id": f"ceiling_rule:{round(frame)}:{slot}",
+        "id": f"ceiling_rule:{round(frame)}:{slot}{later}",
         "stream": "ceiling_rule",
         "player": player,
         "start_time": left,

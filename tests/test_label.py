@@ -148,3 +148,12 @@ def test_touch_labels_count_one_flip_reset_per_contact(tmp_path):
     labels = touch_labels(wheel_touches(rows), tmp_path)
     assert labels["flip_reset"].tolist() == [True, False, True]
     assert not labels["ceiling_shot"].any()
+
+
+def test_every_touch_on_the_way_down_is_a_ceiling_shot():
+    z = np.r_[np.full(30, 2030.0), np.linspace(1900, 500, 60)]
+    roll = np.r_[np.full(30, 3.14), np.full(60, 0.5)]
+    hits = ceiling_rule(frames_with(z, roll), PLAYERS, touches(1.5, 2.2))
+    assert hits["end_time"].tolist() == [1.5, 2.2]
+    assert hits["id"].tolist() == ["ceiling_rule:30:0", "ceiling_rule:30:0:2"]
+    assert (hits["start_time"] == 1.0).all()  # both after the same exit
